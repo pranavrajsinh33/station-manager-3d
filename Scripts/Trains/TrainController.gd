@@ -44,17 +44,17 @@ var wave_tag := ""
 var delay_ticks := 0
 var penalty_paid := 0
 # A lower rank takes precedence. Stopping pattern never changes the class.
-const PRIORITY_NAMES := ["", "Vande Bharat / Rajdhani", "Tejas", "Gatimaan", "Superfast", "MEMU", "Freight"]
+const PRIORITY_NAMES := ["", "Vande Bharat / Rajdhani / Duronto", "Tejas", "Gatimaan", "Superfast / Intercity", "MEMU", "Freight"]
 var priority: int
 
 static func priority_for(service: String) -> int:
 	match service:
-		"vande", "rajdhani": return 1
+		"vande", "rajdhani", "duronto": return 1
 		"express", "charter": return 2 # Ahmedabad uses Tejas for Express.
 		"gatimaan": return 3
-		"local": return 5
+		"local", "memu_annd", "memu_vg", "memu_gnc", "memu_cross": return 5
 		"goods": return 6
-		_: return 4 # Superfast, Shatabdi and sleeper services.
+		_: return 4 # Superfast, Shatabdi, Sleeper and Intercity services.
 
 func _init(row: Array, fleet: Dictionary, service_uid := 0, slack_delta := 0.0, wave := "") -> void:
 	scheduled_at = float(row[0])

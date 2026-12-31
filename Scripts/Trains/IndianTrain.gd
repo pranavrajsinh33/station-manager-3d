@@ -11,6 +11,14 @@ var centers: Array[float] = []
 var wheelbases: Array[float] = []
 var spans: Array[float] = []
 var doors: Array[Node3D] = []
+var name_label: Label3D
+var _tail_flash_time := 0.0
+var _tail_bulb_mat: ShaderMaterial
+var _tail_halo: MeshInstance3D
+var _tail_light: OmniLight3D
+var _head_spot: SpotLight3D
+var _head_beam: MeshInstance3D
+var _head_pool: MeshInstance3D
 const SURFACES := preload("res://Scripts/Station/SurfaceLibrary.gd")
 var door_material := SURFACES.enamel(Color("101922"))
 var edge_material := SURFACES.enamel(Color("e8b04a"))
@@ -21,7 +29,7 @@ func build(service) -> void:
 	var count := int(service.spec.cars)
 	var unit: String = service.spec.model
 	var kind: String = service.kind
-	var multiple: bool = kind in ["local", "vande"]
+	var multiple: bool = kind in ["local", "vande", "memu_annd", "memu_vg", "memu_gnc", "memu_cross"]
 	var remaining := float(service.length_m)/2.0
 	# The fleet GLBs store linear paint colours in COLOR_0, not in textures.
 	var livery := ShaderMaterial.new()
@@ -67,6 +75,31 @@ func build(service) -> void:
 			_add_doors(coach,unit,first or last,car.position.z,facing*scale_x,box.size.z/2)
 		remaining -= span
 	_lamps()
+	_add_name_label(service)
+
+func _add_name_label(service) -> void:
+	name_label = Label3D.new()
+	name_label.name = "TrainNameLabel"
+	name_label.text = "%s • %s" % [String(service.id), String(service.spec.name)]
+	name_label.position = Vector3(0.0, 7.6, 0.0)
+	name_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	name_label.no_depth_test = true
+	name_label.font_size = 56
+	name_label.outline_size = 12
+	name_label.outline_modulate = Color(0.05, 0.07, 0.1, 0.92)
+	name_label.pixel_size = 0.024
+	name_label.modulate = TSWTheme.PRIORITY[clampi(int(service.priority), 1, TSWTheme.PRIORITY.size() - 1)]
+	name_label.visibility_range_end = 360.0
+	name_label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var tree := get_tree()
+	var game_node = tree.current_scene if tree else null
+	if game_node and "settings" in game_node:
+		name_label.visible = bool(game_node.settings.get("train_labels", true))
+	add_child(name_label)
+
+func set_name_label_visible(enabled: bool) -> void:
+	if is_instance_valid(name_label):
+		name_label.visible = enabled
 
 func _collider(coach: Node3D,service,span: float) -> void:
 	var body := AnimatableBody3D.new()
@@ -109,10 +142,10 @@ func _lamps() -> void:
 	for end in [-1,1]:
 		var index := 0 if end==1 else coaches.size()-1
 		var half := spans[index]*0.5
-		var mat := SURFACES.enamel(Color("ffe6af") if end == 1 else Color("ff2216"),3.0)
+		var mat := SURFACES.enamel(Color("ffe6af") if end == 1 else Color("ff2216"), 4.2 if end == 1 else 2.2)
 		var lens := SphereMesh.new()
-		lens.radius = 0.083
-		lens.height = 0.166
+		lens.radius = 0.088
+		lens.height = 0.176
 		lens.radial_segments = 10
 		lens.rings = 5
 		lens.material = mat
@@ -121,6 +154,195 @@ func _lamps() -> void:
 			lamp.mesh = lens
 			lamp.position = Vector3(side*0.84,1.98,end*(half-0.55))
 			coaches[index].add_child(lamp)
+
+	# Forward locomotive headlight (flush on nose + SpotLight3D + connected beam cone + rail pool).
+	var lead := coaches[0]
+	var lead_half := spans[0] * 0.5
+	var head_z := lead_half - 0.62
+	var head_bulb_mat := SURFACES.enamel(Color("fff6dd"), 6.5)
+	var upper_lens := SphereMesh.new()
+	upper_lens.radius = 0.14
+	upper_lens.height = 0.28
+	upper_lens.radial_segments = 10
+	upper_lens.rings = 6
+	upper_lens.material = head_bulb_mat
+	var upper_lamp := MeshInstance3D.new()
+	upper_lamp.mesh = upper_lens
+	upper_lamp.position = Vector3(0.0, 2.72, head_z)
+	lead.add_child(upper_lamp)
+
+	_head_spot = SpotLight3D.new()
+	_head_spot.name = "HeadlightBeam"
+	_head_spot.position = Vector3(0.0, 2.72, head_z + 0.15)
+	# Godot SpotLight3D points along -Z; rotate PI on Y to shine along +Z.
+	_head_spot.rotation = Vector3(-0.12, PI, 0.0)
+	_head_spot.light_color = Color("fff0cc")
+	_head_spot.light_energy = 11.0
+	_head_spot.spot_range = 75.0
+	_head_spot.spot_angle = 32.0
+	_head_spot.spot_attenuation = 0.72
+	_head_spot.shadow_enabled = false
+	lead.add_child(_head_spot)
+
+	var cone_shader := Shader.new()
+	cone_shader.code = """
+shader_type spatial;
+render_mode blend_add, unshaded, cull_disabled, depth_draw_never;
+uniform vec4 beam_color : source_color = vec4(1.0, 0.93, 0.76, 1.0);
+uniform float strength = 0.26;
+void fragment(){
+	float along = clamp(UV.y, 0.0, 1.0);
+	float fade = pow(1.0 - along, 1.85);
+	ALBEDO = beam_color.rgb * strength * fade;
+	ALPHA = strength * fade;
+}
+"""
+	var cone_mat := ShaderMaterial.new()
+	cone_mat.shader = cone_shader
+	var cone_len := 34.0
+	var cone := CylinderMesh.new()
+	cone.top_radius = 0.18
+	cone.bottom_radius = 3.8
+	cone.height = cone_len
+	cone.radial_segments = 16
+	cone.rings = 1
+	cone.cap_top = false
+	cone.cap_bottom = false
+	cone.material = cone_mat
+	_head_beam = MeshInstance3D.new()
+	_head_beam.name = "HeadlightCone"
+	_head_beam.mesh = cone
+	_head_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Narrow end (+Y) rotates to -Z, starting right inside the upper headlight lens.
+	_head_beam.position = Vector3(0.0, 2.02, head_z + cone_len * 0.5)
+	_head_beam.rotation = Vector3(-PI * 0.5 - 0.042, 0.0, 0.0)
+	lead.add_child(_head_beam)
+
+	var pool_shader := Shader.new()
+	pool_shader.code = """
+shader_type spatial;
+render_mode blend_add, unshaded, cull_disabled, depth_draw_never;
+uniform vec4 pool_color : source_color = vec4(1.0, 0.91, 0.70, 1.0);
+uniform float strength = 0.52;
+void fragment(){
+	vec2 p = UV * 2.0 - 1.0;
+	// PlaneMesh UV.y=0 is at -Z (attached to locomotive), UV.y=1 is far ahead (+Z).
+	float z_fade = pow(clamp(1.0 - UV.y, 0.0, 1.0), 1.45);
+	float width = mix(0.24, 1.0, UV.y);
+	float x_fade = exp(-((p.x / width) * (p.x / width)) * 2.6);
+	float a = z_fade * x_fade * strength;
+	ALBEDO = pool_color.rgb * a;
+	ALPHA = a;
+}
+"""
+	var pool_mat := ShaderMaterial.new()
+	pool_mat.shader = pool_shader
+	var pool_len := 40.0
+	var pool_quad := PlaneMesh.new()
+	pool_quad.size = Vector2(9.2, pool_len)
+	pool_quad.material = pool_mat
+	_head_pool = MeshInstance3D.new()
+	_head_pool.name = "HeadlightGroundPool"
+	_head_pool.mesh = pool_quad
+	_head_pool.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_head_pool.position = Vector3(0.0, 0.50, head_z + pool_len * 0.5)
+	lead.add_child(_head_pool)
+
+	# Authentic Indian Railways Last Vehicle (LV) board + blinking red LED tail lamp (ICF/LHB).
+	var rear := coaches[coaches.size() - 1]
+	var rear_half := spans[coaches.size() - 1] * 0.5
+	var rear_z := -(rear_half + 0.02)
+
+	# Subtle yellow-on-black "X" LV board on the rear outer wall.
+	var lv_board := MeshInstance3D.new()
+	var board_mesh := BoxMesh.new()
+	board_mesh.size = Vector3(0.56, 0.56, 0.04)
+	board_mesh.material = SURFACES.enamel(Color("161618"))
+	lv_board.mesh = board_mesh
+	lv_board.position = Vector3(0.0, 1.48, rear_z)
+	rear.add_child(lv_board)
+	var x_mat := SURFACES.enamel(Color("f4c430"), 0.25)
+	for angle in [PI * 0.25, -PI * 0.25]:
+		var bar := MeshInstance3D.new()
+		var bar_mesh := BoxMesh.new()
+		bar_mesh.size = Vector3(0.58, 0.085, 0.02)
+		bar_mesh.material = x_mat
+		bar.mesh = bar_mesh
+		bar.position = Vector3(0.0, 1.48, rear_z - 0.025)
+		bar.rotation.z = angle
+		rear.add_child(bar)
+
+	# Flashing red RDSO LED tail lamp mounted above the LV cross (~60 flashes/min = 1.0 Hz).
+	var housing := MeshInstance3D.new()
+	var housing_mesh := BoxMesh.new()
+	housing_mesh.size = Vector3(0.24, 0.28, 0.14)
+	housing_mesh.material = SURFACES.enamel(Color("22252a"))
+	housing.mesh = housing_mesh
+	housing.position = Vector3(0.0, 2.02, rear_z - 0.04)
+	rear.add_child(housing)
+
+	_tail_bulb_mat = SURFACES.enamel(Color("ff1e12"), 7.5)
+	var tail_lens := SphereMesh.new()
+	tail_lens.radius = 0.115
+	tail_lens.height = 0.23
+	tail_lens.radial_segments = 12
+	tail_lens.rings = 6
+	tail_lens.material = _tail_bulb_mat
+	var tail_lamp := MeshInstance3D.new()
+	tail_lamp.name = "LastVehicleTailLamp"
+	tail_lamp.mesh = tail_lens
+	tail_lamp.position = Vector3(0.0, 2.02, rear_z - 0.11)
+	rear.add_child(tail_lamp)
+
+	var halo_shader := Shader.new()
+	halo_shader.code = """
+shader_type spatial;
+render_mode blend_add, unshaded, cull_disabled, depth_draw_never;
+uniform vec4 halo_color : source_color = vec4(1.0, 0.10, 0.05, 1.0);
+void fragment(){
+	vec2 p = UV * 2.0 - 1.0;
+	float r = length(p);
+	float glow = exp(-r * r * 6.0);
+	ALBEDO = halo_color.rgb * glow * 1.4;
+	ALPHA = glow;
+}
+"""
+	var halo_mat := ShaderMaterial.new()
+	halo_mat.shader = halo_shader
+	var halo_quad := QuadMesh.new()
+	halo_quad.size = Vector2(1.5, 1.5)
+	halo_quad.material = halo_mat
+	_tail_halo = MeshInstance3D.new()
+	_tail_halo.name = "TailLampHalo"
+	_tail_halo.mesh = halo_quad
+	_tail_halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_tail_halo.position = Vector3(0.0, 2.02, rear_z - 0.22)
+	rear.add_child(_tail_halo)
+
+	_tail_light = OmniLight3D.new()
+	_tail_light.name = "TailLampLight"
+	_tail_light.position = Vector3(0.0, 2.02, rear_z - 0.55)
+	_tail_light.light_color = Color("ff2214")
+	_tail_light.light_energy = 4.2
+	_tail_light.omni_range = 14.0
+	_tail_light.omni_attenuation = 1.0
+	_tail_light.shadow_enabled = false
+	rear.add_child(_tail_light)
+	# Randomize starting phase so multiple trains don't blink in unnatural lockstep.
+	_tail_flash_time = randf()
+
+func _process(delta: float) -> void:
+	if not _tail_bulb_mat:
+		return
+	# Authentic Indian Railways LED flasher: ~60 flashes/min (1.0 Hz), crisp ON/OFF pulse.
+	_tail_flash_time = fmod(_tail_flash_time + delta, 1.0)
+	var blink_on := _tail_flash_time < 0.42
+	_tail_bulb_mat.set_shader_parameter("glow", 7.8 if blink_on else 0.15)
+	if is_instance_valid(_tail_halo):
+		_tail_halo.visible = blink_on
+	if is_instance_valid(_tail_light):
+		_tail_light.visible = blink_on
+		_tail_light.light_energy = 4.2 if blink_on else 0.0
 
 # Sliding aperture over the static imported door faces. Only expose the platform side.
 func _add_doors(coach: Node3D, unit: String, cab: bool, center: float, factor: float, width: float) -> void:

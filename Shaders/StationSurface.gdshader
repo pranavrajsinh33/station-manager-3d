@@ -5,6 +5,7 @@ uniform float roughness = .72;
 uniform float metal = 0.0;
 uniform float wetness = 0.0;
 uniform float glow = 0.0;
+uniform float yard_glow = 0.0;
 uniform int finish = 0;
 uniform bool local_space=false;
 uniform bool vertex_paint=false;
@@ -90,6 +91,25 @@ void fragment(){
 	ROUGHNESS=clamp(roughness+.13*(broad-.5)-.52*wet,.09,1.);
 	METALLIC=metal;
 	EMISSION=base*glow*tone;
+	if(yard_glow>0.001 && abs(metres.z)>78.0 && abs(metres.z)<368.0 && abs(metres.x)<82.0 && metres.y<10.5){
+		float az=abs(metres.z);
+		float edge_fade=smoothstep(78.0,96.0,az)*(1.0-smoothstep(340.0,368.0,az));
+		float side_fade=1.0-smoothstep(60.0,82.0,abs(metres.x));
+		// Street lamp pools at x=±56 every 38m starting at z=94.
+		float dz_side=abs(mod(az-94.0+19.0,38.0)-19.0);
+		float dx_side=abs(metres.x)-56.0;
+		float side_pool=exp(-(dx_side*dx_side*0.0032+dz_side*dz_side*0.0036));
+		// Overhead gantry pools across tracks every 32m.
+		float dz_gantry=abs(mod(az-101.0+16.0,32.0)-16.0);
+		float dx_lane=abs(mod(metres.x+14.0,28.0)-14.0);
+		float gantry_pool=exp(-(dx_lane*dx_lane*0.0055+dz_gantry*dz_gantry*0.0042));
+		// Soft continuous corridor wash so ground beside the train stays readable.
+		float corridor=0.22*(1.0-smoothstep(48.0,78.0,abs(metres.x)));
+		float pool=clamp(side_pool*1.15+gantry_pool*0.85+corridor,0.0,1.6)*edge_fade*side_fade;
+		float reflect_boost=1.0+wet*0.65+(finish==10?0.45:0.0);
+		vec3 warm=vec3(1.0,0.82,0.56);
+		EMISSION+=mix(ALBEDO,vec3(0.75,0.68,0.58),0.22)*warm*pool*yard_glow*reflect_boost;
+	}
 	if(finish==8){
 		float haze=smoothstep(130.,465.,length(VERTEX));
 		ALBEDO*=1.-haze*.5;

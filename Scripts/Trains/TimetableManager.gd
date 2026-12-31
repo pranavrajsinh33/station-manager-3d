@@ -27,16 +27,17 @@ var cursor := 0
 var total := 0
 var punctual := 0
 var streak := 0
+var best_streak := 0
 var overtakes := 0
 var catalogue := {}
 var schedule_serial := 0
 var profile := {
-	"Early service":["L101","VB22","EX12","L103","G701","VB28","GT40","RJ01"],
-	"Morning rush":["L117","VB22","L105","SF16","L109","RJ50","L111","SH48"],
-	"Midday":["G703","EX52","GT40","L115","G705","VB28","EX24","VIP8"],
-	"Evening peak":["L119","VB22","EX26","SF16","L125","RJ50","RJ07","SH48"],
-	"Late service":["G707","EX52","RJ09","SL92","L127","VB28","SF16","G709"],
-	"Night freight":["G701","RJ11","SL92","G703","G705","VB28","G709","RJ03"]
+	"Early service":["L101","VB22","EX12","M131","G701","VB28","GT40","RJ01"],
+	"Morning rush":["M116","VB22","IC59","SF16","M191","DR68","M185","SH48"],
+	"Midday":["G703","EX52","IC59","M116","G705","VB28","M131","VIP8"],
+	"Evening peak":["M191","DR68","EX26","SF16","IC59","RJ50","M185","SH48"],
+	"Late service":["G707","EX52","DR68","SL92","M116","VB28","SF16","G709"],
+	"Night freight":["G701","RJ11","SL92","G703","G705","DR68","G709","RJ03"]
 }
 var delayed_count := 0
 var outer_backlog := 0
@@ -52,30 +53,43 @@ func configure(manager, scene: Node3D) -> void:
 	var location: Dictionary = manager.station
 	var fleet: Dictionary = data.fleet
 	fleet.local.model = location.local
-	fleet.local.name = {"memu":"MEMU", "western":"Western EMU", "local":"Mumbai EMU"}[location.local]
+	fleet.local.name = {"memu":"69102 ADI–BRC MEMU", "western":"Western EMU", "local":"Mumbai EMU"}[location.local]
 	fleet.local.pitch = 22 if location.local == "memu" else 21
 	fleet.express.model = location.coach
 	fleet.express.engine = location.engine
-	fleet.express.name = location.coach.capitalize() + (" • WAP-4" if location.engine == "wap4" else " • WAP-7")
+	fleet.express.name = "12933 Karnavati SF Express" if location.code == "ADI" else location.coach.capitalize() + (" • WAP-4" if location.engine == "wap4" else " • WAP-7")
 	fleet.express.pitch = 24
 	fleet.vande.model = location.vande
+	fleet.vande.name = "20901 Vande Bharat Express"
 	fleet.vande.pitch = 23
 	fleet.goods.model = "boxn"
 	fleet.goods.engine = "wag9"
 	fleet.goods.pitch = 12
 	fleet.goods.cars = 12
-	fleet.sleeper = {"name":"Humsafar Sleeper","cars":7,"pitch":22,"dwell":14,"model":"humsafar","engine":"wap7"}
-	fleet.shatabdi = {"name":"Shatabdi Express","cars":6,"pitch":24,"dwell":11,"model":"shatabdi","engine":"wap7"}
-	fleet.charter = {"name":"Tejas VIP Special","cars":6,"pitch":25,"dwell":11,"model":"tejas","engine":"wap7"}
-	fleet.gatimaan = {"name":"Gatimaan Express","cars":6,"pitch":24,"dwell":10,"model":"shatabdi","engine":"wap7"}
-	fleet.superfast = {"name":"Superfast Express","cars":6,"pitch":24,"dwell":12,"model":"humsafar","engine":"wap7"}
-	catalogue.GT40 = [0,"GT40","gatimaan","Vadodara",0]
-	catalogue.SF16 = [0,"SF16","superfast","Surat",0]
+	fleet.sleeper = {"name":"12915 Ashram Express","cars":7,"pitch":22,"dwell":14,"model":"humsafar","engine":"wap7","reward":190}
+	fleet.shatabdi = {"name":"12009 ADI–MMCT Shatabdi","cars":6,"pitch":24,"dwell":11,"model":"shatabdi","engine":"wap7","reward":200}
+	fleet.charter = {"name":"82901 Tejas Express","cars":6,"pitch":25,"dwell":11,"model":"tejas","engine":"wap7","reward":230}
+	fleet.gatimaan = {"name":"12901 Gujarat Mail","cars":6,"pitch":24,"dwell":10,"model":"shatabdi","engine":"wap7","reward":210}
+	fleet.superfast = {"name":"12655 Navjeevan SF Express","cars":6,"pitch":24,"dwell":12,"model":"humsafar","engine":"wap7","reward":185}
+	fleet.duronto = {"name":"12268 Hapa–MMCT Duronto","cars":7,"pitch":22,"dwell":11,"model":"rajdhani","engine":"wap7","reward":245}
+	fleet.intercity = {"name":"22959 BRC–JAM Intercity","cars":6,"pitch":22,"dwell":10,"model":"humsafar","engine":"wap7","reward":130}
+	fleet.memu_annd = {"name":"69116 ADI–ANND MEMU","cars":4,"pitch":22,"dwell":9,"model":"memu","reward":100}
+	fleet.memu_vg = {"name":"69185 ADI–VG MEMU","cars":4,"pitch":22,"dwell":9,"model":"memu","reward":100}
+	fleet.memu_gnc = {"name":"69131 ADI–GNC MEMU","cars":4,"pitch":22,"dwell":9,"model":"memu","reward":100}
+	fleet.memu_cross = {"name":"69191 ANND–GNC MEMU","cars":4,"pitch":22,"dwell":9,"model":"memu","reward":100}
+	catalogue.GT40 = [0,"GT40","gatimaan","Mumbai Dadar",0]
+	catalogue.SF16 = [0,"SF16","superfast","Chennai Central",0]
+	catalogue.DR68 = [0,"DR68","duronto","Mumbai Central",0]
+	catalogue.IC59 = [0,"IC59","intercity","Jamnagar",0]
+	catalogue.M116 = [0,"M116","memu_annd","Anand",0]
+	catalogue.M185 = [0,"M185","memu_vg","Viramgam",0]
+	catalogue.M131 = [0,"M131","memu_gnc","Gandhinagar",0]
+	catalogue.M191 = [0,"M191","memu_cross","Gandhinagar",0]
 	for row in data.schedule:
 		catalogue[row[1]] = row
-	catalogue.SH48 = [0,"SH48","shatabdi","Mehsana",0]
-	catalogue.SL92 = [0,"SL92","sleeper","Jaipur",0]
-	catalogue.VIP8 = [0,"VIP8","charter","Gandhinagar",0]
+	catalogue.SH48 = [0,"SH48","shatabdi","Mumbai Central",0]
+	catalogue.SL92 = [0,"SL92","sleeper","Old Delhi",0]
+	catalogue.VIP8 = [0,"VIP8","charter","Mumbai Central",0]
 	data.schedule = []
 	for p in game.station.platforms:
 		var id := int(p.id)
@@ -156,7 +170,7 @@ func available(t: TrainController, id: int) -> bool:
 		return false
 	if not t.can_route() or t.green:
 		return false
-	var route_type := "express" if t.kind in ["charter", "sleeper", "rajdhani", "shatabdi", "gatimaan", "superfast"] else t.kind
+	var route_type := "local" if t.kind in ["memu_annd", "memu_vg", "memu_gnc", "memu_cross"] else ("express" if t.kind in ["charter", "sleeper", "rajdhani", "shatabdi", "gatimaan", "superfast", "duronto", "intercity"] else t.kind)
 	if route_type not in tracks[id].accepts:
 		return false
 	# Freight/through trains don't stop at the platform edge, so they can use any compatible line.
@@ -252,7 +266,7 @@ func has_conflict(t: TrainController) -> bool:
 func conflict_reason(t: TrainController) -> String:
 	if not t or t.scored:
 		return ""
-	var route_type := "express" if t.kind in ["charter", "sleeper", "rajdhani", "shatabdi", "gatimaan", "superfast"] else t.kind
+	var route_type := "local" if t.kind in ["memu_annd", "memu_vg", "memu_gnc", "memu_cross"] else ("express" if t.kind in ["charter", "sleeper", "rajdhani", "shatabdi", "gatimaan", "superfast", "duronto", "intercity"] else t.kind)
 	if t.approach_lane == 0:
 		return "Waiting for an outer track"
 	if t.platform == 0:
@@ -393,7 +407,7 @@ func _log(message: String) -> void:
 func _horn_key(t: TrainController) -> String:
 	var horn_key := "horn_express"
 	match t.kind:
-		"local":
+		"local", "memu_annd", "memu_vg", "memu_gnc", "memu_cross":
 			horn_key = "horn_local"
 		"vande":
 			horn_key = "horn_vande"
@@ -441,6 +455,8 @@ func _admit(t: TrainController) -> void:
 	t.signal_entry()
 	game.audio.train_sound(t)
 	game.audio.cue(_horn_key(t), Vector3(t.model.position.x, 3, -45*t.direction))
+	if not game.training:
+		game.audio.announce_arrival(t.kind, t.platform, t.required != 0)
 	notice.emit("%s • %s • Entry green" % [t.id,t.inbound_label()])
 
 func step(dt: float) -> void:
@@ -503,7 +519,10 @@ func step(dt: float) -> void:
 			for waiting in active:
 				if waiting.direction==t.direction and waiting.uid<t.uid and waiting.platform!=t.platform and waiting.state in [S.UNLOAD,S.BOARD,S.READY]:
 					overtakes += 1
-					notice.emit("Pass %d • %s ahead of %s" % [overtakes,t.id,waiting.id])
+					var pass_bonus := roundi(120.0 * priority_weight(t.priority))
+					if not game.training and game.economy != null:
+						game.economy.post(&"bonus", pass_bonus)
+					notice.emit("Pass %d • %s ahead of %s (+Rs %d)" % [overtakes,t.id,waiting.id,pass_bonus])
 			dirty = true
 		if not t.scored:
 			if t.state == S.DEPART or (t.state == S.THROUGH and t.travel_z(t.timer) >= 0):
@@ -532,6 +551,8 @@ func step(dt: float) -> void:
 		if has_conflict(t):
 			conflict_count += 1
 	max_concurrent_seen = maxi(max_concurrent_seen, active.size())
+	if game.rating != null and (dirty or previous != floori(elapsed * 4)):
+		game.rating.update_metric("queue", clampf(100.0 - outer_backlog * 12.0 - delayed_count * 8.0, 0.0, 100.0))
 	if dirty or previous != floori(elapsed * 4) or dt == 0:
 		_refresh()
 
@@ -645,19 +666,77 @@ func _refresh() -> void:
 			signals[id][offset+1].set_green(tenant!=null and tenant.direction==direction and tenant.green)
 	changed.emit()
 
+static func priority_weight(priority: int) -> float:
+	match priority:
+		1: return 2.0
+		2: return 1.5
+		3: return 1.35
+		4: return 1.15
+		5: return 1.0
+		_: return 0.75
+
+func _contract_kind(kind: String) -> String:
+	if kind in ["memu_annd", "memu_vg", "memu_gnc", "memu_cross"]:
+		return "local"
+	if kind in ["charter", "sleeper", "rajdhani", "shatabdi", "gatimaan", "superfast", "duronto", "intercity"]:
+		return "express"
+	return kind
+
 func _score(t: TrainController, served: bool) -> void:
 	t.scored = true
 	total += 1
 	var late := maxi(0,ceili(t.age-t.due-0.001))
+	var weight := priority_weight(t.priority)
+	var base_reward := int(t.spec.get("reward", 100))
+	var earned := 0
+	var streak_bonus := 0
+	var fine := 0
+	var retail := 0
 	if served and late==0:
 		punctual += 1
+		streak += 1
+		best_streak = maxi(best_streak, streak)
+		earned = roundi(base_reward * weight)
+		if streak >= 3:
+			streak_bonus = mini(250, (streak - 2) * 25)
+		if not game.training and game.economy != null:
+			game.economy.post(&"fares", earned)
+			if streak_bonus > 0:
+				game.economy.post(&"bonus", streak_bonus)
+	else:
+		streak = 0
+		if served:
+			earned = roundi(base_reward * maxf(0.4, 1.0 - late * 0.02))
+			fine = mini(600, roundi(late * 4.0 * weight))
+			if not game.training and game.economy != null:
+				game.economy.post(&"fares", earned)
+				if fine > 0:
+					game.economy.post(&"fines", fine)
+		if not game.training and game.rating != null:
+			game.rating.complaints += 1 if t.priority >= 4 else 2
+	if served and not game.training and game.economy != null:
+		retail = game.retail_bonus_for(t)
+		if retail > 0:
+			game.economy.post(&"retail", retail)
+	if not game.training and game.contracts != null:
+		game.contracts.record(_contract_kind(t.kind), served, late == 0)
+	if not game.training and game.rating != null and total > 0:
+		game.rating.update_metric("punctuality", (float(punctual) / float(total)) * 100.0)
 	var outcome := "Unfinished" if not served else ("On time" if late==0 else "%ds late" % late)
 	results.append({
 		"id":t.id, "destination":t.destination, "platform":t.platform,
 		"through":t.required>0, "served":served, "late":late,
 		"clock":game.cycle.clock_text(), "outcome":outcome,
-		"state":TrainController.NAMES[t.state]
+		"state":TrainController.NAMES[t.state], "priority":t.priority,
+		"reward":earned + streak_bonus + retail, "fine":fine
 	})
 	if results.size()>80:
 		results.pop_front()
-	notice.emit("%s • %s" % [t.id,outcome])
+	if not served:
+		notice.emit("%s • %s" % [t.id, outcome])
+	elif late == 0:
+		var extra := (" • Streak %d (+Rs %d)" % [streak, streak_bonus]) if streak_bonus > 0 else ""
+		var shop_note := (" • Retail +Rs %d" % retail) if retail > 0 else ""
+		notice.emit("%s • #%d On time (+Rs %d)%s%s" % [t.id, t.priority, earned, extra, shop_note])
+	else:
+		notice.emit("%s • #%d %s (+Rs %d, -Rs %d fine)" % [t.id, t.priority, outcome, earned, fine])

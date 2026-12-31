@@ -9,3 +9,7 @@ Rail Island Factory released these models under CC0. The downloaded Three.js mod
 - [Ashok Leyland Captain](https://factory.railisland.com/model/proc-vehicle-ashok-leyland-captain/)
 - [Toyota Coaster](https://factory.railisland.com/model/proc-vehicle-toyota-coaster/)
 - [Iveco Daily](https://factory.railisland.com/model/proc-vehicle-iveco-daily/)
+
+## Street lamp
+
+- [Street Lamp 01](https://polyhaven.com/a/street_lamp_01) by Poly Haven (CC0), 1K glTF stored under `Models/Traffic/street_lamp_01/`.

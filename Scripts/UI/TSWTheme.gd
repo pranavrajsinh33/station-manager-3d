@@ -1,36 +1,36 @@
 class_name TSWTheme
 extends RefCounted
 
-# Train Sim World–inspired dark obsidian, hairline border & high-contrast signal palette.
-const BG_DEEP := Color("0b0e12ee")
-const BG_PANEL := Color("0e1217df")
-const BG_CARD := Color("131820eb")
-const BG_CARD_ALT := Color("18202aeb")
-const BG_RECESSED := Color("0a0d11f2")
-const BG_MODAL := Color("0a0e13f7")
-const BG_WELCOME := Color("070a0eda")
+# Industrial steel-blue blueprint & brushed slate railway operations palette.
+const BG_DEEP := Color("141c24f2")
+const BG_PANEL := Color("1d2731eb")
+const BG_CARD := Color("222d39ef")
+const BG_CARD_ALT := Color("293746f0")
+const BG_RECESSED := Color("151d26f2")
+const BG_MODAL := Color("19222cf7")
+const BG_WELCOME := Color("121a22e3")
 
-const BORDER := Color("28323e")
-const BORDER_BRIGHT := Color("3b495c")
-const BORDER_SUBTLE := Color("ffffff16")
+const BORDER := Color("435567")
+const BORDER_BRIGHT := Color("62798f")
+const BORDER_SUBTLE := Color("a8c4de1f")
 
-const CYAN := Color("00a8e8")
-const CYAN_SOFT := Color("2bb7ff")
-const AMBER := Color("f5a623")
-const GOLD := Color("ffbe2e")
-const GREEN := Color("2ee578")
-const GREEN_DARK := Color("0a3d24")
-const RED := Color("ff453a")
-const RED_DARK := Color("421617")
-const BLUE_MUTED := Color("1d2e42")
+const CYAN := Color("669ec4")
+const CYAN_SOFT := Color("92c2e0")
+const AMBER := Color("daa64e")
+const GOLD := Color("e6bc66")
+const GREEN := Color("43b072")
+const GREEN_DARK := Color("1d4430")
+const RED := Color("d1524a")
+const RED_DARK := Color("47201e")
+const BLUE_MUTED := Color("2a3e52")
 
-const TEXT := Color("f2f5f8")
-const TEXT_MUTED := Color("8d9bab")
-const TEXT_DIM := Color("5a6778")
-const INK := Color("0a0e13")
+const TEXT := Color("e8eef3")
+const TEXT_MUTED := Color("9cb0c2")
+const TEXT_DIM := Color("677b8f")
+const INK := Color("111820")
 
 # Reserve red and green for signal aspects and operational warnings.
-const PRIORITY := [TEXT, Color("ffda59"), Color("ff995c"), Color("dc9aff"), Color("80baff"), Color("64e4db"), Color("b2bac5")]
+const PRIORITY := [TEXT, Color("ecc468"), Color("e89e64"), Color("c89ce6"), Color("7cb6e6"), Color("66d4cb"), Color("a9b7c4")]
 
 static var _fonts := {}
 
@@ -69,7 +69,7 @@ static func mono_regular() -> Font:
 static func mono_bold() -> Font:
 	return _load_font("mono_bold.ttf")
 
-static func box(bg: Color, border: Color = BORDER, radius := 2, border_w := 1,
+static func box(bg: Color, border: Color = BORDER, radius := 3, border_w := 1,
 		left_accent := 0, accent_color: Color = Color.TRANSPARENT, top_accent := 0) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
 	s.bg_color = bg
@@ -92,10 +92,13 @@ static func box(bg: Color, border: Color = BORDER, radius := 2, border_w := 1,
 	return s
 
 static func panel(accent: Color = BORDER_BRIGHT, top_w := 2, pad_h := 10, pad_v := 6) -> StyleBoxFlat:
-	var s := box(BG_PANEL, accent, 2, 1, 0, Color.TRANSPARENT, top_w)
-	s.border_color = BORDER
-	if top_w > 0 and accent != BORDER:
-		s.border_color = Color(accent.r, accent.g, accent.b, 0.72)
+	var s := box(BG_PANEL, accent, 4, 1, 0, Color.TRANSPARENT, top_w)
+	s.border_color = BORDER_BRIGHT
+	if top_w > 0 and accent != BORDER and accent != BORDER_BRIGHT:
+		s.border_color = Color(accent.r, accent.g, accent.b, 0.78)
+	s.shadow_color = Color(0.03, 0.05, 0.08, 0.48)
+	s.shadow_size = 5
+	s.shadow_offset = Vector2(0, 2)
 	s.content_margin_left = pad_h
 	s.content_margin_right = pad_h
 	s.content_margin_top = pad_v
@@ -103,7 +106,7 @@ static func panel(accent: Color = BORDER_BRIGHT, top_w := 2, pad_h := 10, pad_v 
 	return s
 
 static func chip(bg: Color, border: Color = BORDER, pad_h := 6, pad_v := 2) -> StyleBoxFlat:
-	var s := box(bg, border, 2, 1)
+	var s := box(bg, border, 3, 1)
 	s.content_margin_left = pad_h
 	s.content_margin_right = pad_h
 	s.content_margin_top = pad_v
@@ -112,14 +115,16 @@ static func chip(bg: Color, border: Color = BORDER, pad_h := 6, pad_v := 2) -> S
 
 static func bar_bg() -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
-	s.bg_color = Color("1e2631")
-	s.set_corner_radius_all(1)
+	s.bg_color = Color("161f28")
+	s.border_color = Color("394b5c")
+	s.set_border_width_all(1)
+	s.set_corner_radius_all(2)
 	return s
 
 static func bar_fill(color: Color) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
 	s.bg_color = color
-	s.set_corner_radius_all(1)
+	s.set_corner_radius_all(2)
 	return s
 
 static func apply_font(control: Control, font: Font, size: int = 0) -> void:

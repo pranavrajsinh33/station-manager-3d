@@ -46,6 +46,11 @@ func store_game(g) -> void:
 		"camera":g.get_node("CameraControl").save_view(),"day":g.cycle.day,"elapsed":g.cycle.elapsed,"history":r.history,"results":r.results,
 		"continuous":true,"motion_version":2,"upcoming":r.data.schedule.slice(r.cursor),"serial":r.schedule_serial,
 		"trains":trains,"total":r.total,"punctual":r.punctual,"overtakes":r.overtakes,
+		"streak":r.streak,"best_streak":r.best_streak,
+		"funds":g.economy.funds,"opening_balance":g.economy.opening_balance,"ledger":g.economy.ledger,
+		"stars":g.rating.stars,"rating_scores":g.rating.scores,"complaints":g.rating.complaints,
+		"upgrades":g.upgrades,
+		"contract":{"offer":g.contracts.offer,"decision":g.contracts.decision,"served":g.contracts.served,"punctual":g.contracts.punctual},
 		"uid_counter":r.uid_counter,"max_concurrent_seen":r.max_concurrent_seen
 	}
 	data.stations[g.station.key] = state.duplicate(true)
@@ -100,6 +105,39 @@ func restore(g) -> void:
 	r.total = int(s.get("total",0))
 	r.punctual = int(s.get("punctual",0))
 	r.overtakes = int(s.get("overtakes",0))
+	r.streak = int(s.get("streak",0))
+	r.best_streak = int(s.get("best_streak",0))
+	if g.economy != null and s.has("funds"):
+		g.economy.funds = int(s.get("funds", g.economy.funds))
+		g.economy.opening_balance = int(s.get("opening_balance", g.economy.funds))
+		if s.get("ledger") is Dictionary:
+			var saved_ledger: Dictionary = s.get("ledger")
+			for category in g.economy.ledger.keys():
+				var str_key := String(category)
+				if saved_ledger.has(str_key):
+					g.economy.ledger[category] = int(saved_ledger[str_key])
+				elif saved_ledger.has(category):
+					g.economy.ledger[category] = int(saved_ledger[category])
+	if g.rating != null:
+		g.rating.stars = float(s.get("stars", g.rating.stars))
+		g.rating.complaints = int(s.get("complaints", 0))
+		if s.get("rating_scores") is Dictionary:
+			var saved_scores: Dictionary = s.get("rating_scores")
+			for key in saved_scores:
+				g.rating.update_metric(String(key), float(saved_scores[key]))
+	g.upgrades = s.get("upgrades", []).duplicate()
+	for key in g.upgrades:
+		g.apply_upgrade_effect(String(key))
+	if g.contracts != null:
+		if s.get("contract") is Dictionary:
+			var saved_contract: Dictionary = s.get("contract")
+			if saved_contract.get("offer") is Dictionary and not saved_contract.get("offer").is_empty():
+				g.contracts.offer = saved_contract.get("offer").duplicate(true)
+			g.contracts.decision = int(saved_contract.get("decision", 0))
+			g.contracts.served = int(saved_contract.get("served", 0))
+			g.contracts.punctual = int(saved_contract.get("punctual", 0))
+		else:
+			g.contracts.begin(g.cycle.day)
 	r.uid_counter = int(s.get("uid_counter",s.get("cursor",0)))
 	r.max_concurrent_seen = int(s.get("max_concurrent_seen",0))
 	r.schedule_serial = int(s.get("serial",r.uid_counter))

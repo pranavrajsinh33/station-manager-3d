@@ -18,6 +18,10 @@ var pool: Array[AudioStreamPlayer3D] = []
 var ui := AudioStreamPlayer.new()
 # Tutorial speech runs independently of the station clock and SFX pool.
 var narrator := AudioStreamPlayer.new()
+# Station PA announcements play sequentially on the SFX bus.
+var pa_player := AudioStreamPlayer.new()
+var pa_clips := {}
+var pa_queue: Array[AudioStream] = []
 var ui_pool: Array[AudioStreamPlayer] = []
 var ui_next := 0
 var next := 0
@@ -52,6 +56,9 @@ func setup(world: Node3D, values: Dictionary) -> void:
 	apply()
 	narrator.bus = "Master"
 	add_child(narrator)
+	pa_player.bus = "SFX"
+	pa_player.finished.connect(_play_next_pa)
+	add_child(pa_player)
 	ui.bus = "SFX"
 	add_child(ui)
 	ui_pool.append(ui)
@@ -89,6 +96,7 @@ func setup(world: Node3D, values: Dictionary) -> void:
 					loops[key] = player
 					targets[key] = 0.0
 					player.play()
+	_load_pa_clips()
 	for _i in SFX_POOL_SIZE:
 		var player := AudioStreamPlayer3D.new()
 		world.add_child(player)
@@ -109,6 +117,54 @@ func narrate(clip: AudioStreamOggVorbis) -> void:
 	if clip != null:
 		clip.loop = false
 		narrator.play()
+
+func _load_pa_clips() -> void:
+	pa_clips.clear()
+	var names: Array[String] = []
+	for k in ["local", "express", "rajdhani", "vande", "goods", "sleeper", "shatabdi", "charter", "gatimaan", "superfast", "duronto", "intercity", "memu_annd", "memu_vg", "memu_gnc", "memu_cross"]:
+		names.append("train_" + k)
+	for p in range(1, 9):
+		names.append("stop_p%d" % p)
+		names.append("nonstop_p%d" % p)
+	for clip_name in names:
+		var path := "res://Audio/PA/%s.ogg" % clip_name
+		var stream: AudioStream = null
+		if ResourceLoader.exists(path):
+			stream = load(path)
+		elif FileAccess.file_exists(path):
+			stream = AudioStreamOggVorbis.load_from_file(ProjectSettings.globalize_path(path))
+		if stream is AudioStreamOggVorbis:
+			(stream as AudioStreamOggVorbis).loop = false
+			pa_clips[clip_name] = stream
+
+func announce_arrival(kind: String, platform: int, non_stop: bool) -> void:
+	if platform < 1 or platform > 8 or pa_queue.size() > 6:
+		return
+	var train_key := "train_" + kind
+	var end_key := ("nonstop_p%d" if non_stop else "stop_p%d") % platform
+	if not pa_clips.has(train_key) or not pa_clips.has(end_key):
+		return
+	var chime_key := "express" if non_stop else "change"
+	if clips.has(chime_key):
+		var chime: AudioStream = clips[chime_key]
+		if chime is AudioStreamWAV:
+			(chime as AudioStreamWAV).loop_mode = AudioStreamWAV.LOOP_DISABLED
+		pa_queue.append(chime)
+	pa_queue.append(pa_clips[train_key])
+	pa_queue.append(pa_clips[end_key])
+	duck = maxf(duck, 6.5)
+	if not pa_player.playing:
+		_play_next_pa()
+
+func _play_next_pa() -> void:
+	if pa_queue.is_empty():
+		return
+	var stream: AudioStream = pa_queue.pop_front()
+	if stream == null:
+		_play_next_pa()
+		return
+	pa_player.stream = stream
+	pa_player.play()
 
 func _can_play(key: String) -> bool:
 	var min_gap := float(KEY_COOLDOWNS.get(key, 0.0))

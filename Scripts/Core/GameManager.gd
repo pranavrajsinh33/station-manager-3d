@@ -7,10 +7,15 @@ signal selected(target: Object)
 const STEP := 0.1
 var cycle := DayCycleManager.new()
 var rail := TimetableManager.new()
+var economy: EconomyManager
+var rating := RatingManager.new()
+var contracts := ContractManager.new()
+var upgrades: Array = []
+var upgrade_catalog: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://Data/upgrades.json"))
 var speed := 0
 var audio := StationAudio.new()
 var career := CareerSave.new()
-var settings := {"exposure":0.58,"Master":0.85,"Music":0.5,"SFX":0.85,"Ambience":0.55,"quality":1,"shadows":true,"battery":false,"rain":false,"haptics":true,"dispatch_guide":true}
+var settings := {"exposure":0.58,"Master":0.85,"Music":0.5,"SFX":0.85,"Ambience":0.55,"quality":1,"shadows":true,"battery":false,"rain":false,"haptics":true,"dispatch_guide":true,"train_labels":true}
 var started := false
 var training := false
 var lesson_until := 0.0
@@ -33,8 +38,12 @@ func _ready() -> void:
 	settings.merge(career.data.settings,true)
 	station = definitions[station_key]
 	station.key = station_key
+	economy = EconomyManager.new(int(station.get("starting_cash", 12500)))
+	contracts.begin(cycle.day)
+	update_comfort_rating()
 	$World/Station.construct(station)
 	cycle.minute_changed.connect($World/Station.illuminate)
+	cycle.minute_changed.connect(_on_minute_changed)
 	$World/Station.illuminate(cycle.minute)
 	$CameraControl.configure($World/Station/View, station.camera_bounds)
 	$CameraControl.tapped.connect(_select)
@@ -75,7 +84,19 @@ func apply_graphics() -> void:
 	$Graphics.battery = settings.battery
 	$Graphics.apply(int(settings.quality))
 	$World/Station.set_rain(settings.rain,int(settings.quality))
+	apply_train_labels()
 	_update_crowd()
+
+func apply_train_labels() -> void:
+	var show_labels := bool(settings.get("train_labels", true))
+	for train in rail.active:
+		if is_instance_valid(train.model):
+			train.model.set_name_label_visible(show_labels)
+
+func toggle_train_labels() -> void:
+	settings["train_labels"] = not bool(settings.get("train_labels", true))
+	apply_train_labels()
+	save()
 
 func _update_crowd() -> void:
 	$World/Station.crowd.update_people(rail,maxf(0.0,accumulator),int(settings.quality))
@@ -113,6 +134,90 @@ func start() -> void:
 	var slot: Dictionary = career.data.stations.get(station_key,{})
 	$CameraControl.restore_view(slot.get("camera",{}))
 	set_speed(1)
+	save()
+
+func _on_minute_changed(minute: int) -> void:
+	if minute == 0 and started and not training:
+		_settle_day()
+
+func has_upgrade(key: String) -> bool:
+	return upgrades.has(key)
+
+func apply_upgrade_effect(key: String) -> void:
+	if key == "extension" and rail.tracks.has(1):
+		var p: Dictionary = rail.tracks[1]
+		p.length_m = 160
+		p.accepts = ["local", "goods", "express", "vande"]
+	update_comfort_rating()
+
+func buy_upgrade(key: String) -> bool:
+	if not upgrade_catalog.has(key) or has_upgrade(key) or training:
+		return false
+	var cost := int(upgrade_catalog[key][1])
+	if not economy.post(&"construction", cost):
+		rail.notice.emit("Insufficient funds for %s (Rs %d)" % [String(upgrade_catalog[key][0]), cost])
+		return false
+	upgrades.append(key)
+	apply_upgrade_effect(key)
+	rail.notice.emit("%s opened (-Rs %d)" % [String(upgrade_catalog[key][0]), cost])
+	audio.cue("purchase")
+	rail.changed.emit()
+	return true
+
+func retail_bonus_for(t: TrainController) -> int:
+	if training or t.kind == "goods" or t.required != 0:
+		return 0
+	var base := 0
+	if has_upgrade("coffee"):
+		base += 35
+	if has_upgrade("shop"):
+		base += 45
+	if has_upgrade("vending"):
+		base += 20
+	if base <= 0:
+		return 0
+	var mult := 1.4 if cycle.period in ["Morning rush", "Evening peak"] else 1.0
+	return roundi(base * mult * (0.8 + rating.stars * 0.1))
+
+func update_comfort_rating() -> void:
+	var comfort := 52.0
+	if has_upgrade("bench"):
+		comfort += 14.0
+	if has_upgrade("lounge"):
+		comfort += 18.0
+	if has_upgrade("restroom"):
+		comfort += 12.0
+	if has_upgrade("boards"):
+		comfort += 4.0
+	rating.update_metric("comfort", comfort)
+
+func accept_contract() -> bool:
+	if contracts.decision != 0:
+		return false
+	contracts.decision = 1
+	rail.notice.emit("Contract accepted: %s" % String(contracts.offer.get("title", "")))
+	rail.changed.emit()
+	return true
+
+func decline_contract() -> bool:
+	if contracts.decision != 0:
+		return false
+	contracts.decision = -1
+	rail.notice.emit("Contract declined: %s" % String(contracts.offer.get("title", "")))
+	rail.changed.emit()
+	return true
+
+func _settle_day() -> void:
+	var contract_note := contracts.settle(economy, maxi(1, rail.total))
+	var summary := economy.settle(station)
+	var delta := rating.settle()
+	var net := int(summary.get("net", 0))
+	var sign_text := "+" if net >= 0 else ""
+	rail.notice.emit("Day %d settled • %s • Net %sRs %d • ★ %+.2f" % [cycle.day - 1, contract_note, sign_text, net, delta])
+	contracts.begin(cycle.day)
+	economy.begin_shift()
+	update_comfort_rating()
+	rail.changed.emit()
 	save()
 
 func save() -> void:

@@ -24,6 +24,7 @@ var cam_preset_btn: Button
 var cam_zoom_out_btn: Button
 var cam_zoom_in_btn: Button
 var cam_reset_btn: Button
+var labels_btn: Button
 var follow_row: HBoxContainer
 var follow_label: Label
 var unfollow_btn: Button
@@ -89,10 +90,10 @@ func _button(row: Control, title: String, action: Callable) -> Button:
 	button.add_theme_color_override("font_hover_color", WHITE)
 	button.add_theme_color_override("font_pressed_color", TSWTheme.INK)
 	button.add_theme_color_override("font_disabled_color", TSWTheme.TEXT_DIM)
-	button.add_theme_stylebox_override("disabled", _style(Color("11161c"), Color("1e2630")))
+	button.add_theme_stylebox_override("disabled", _style(Color("161f29"), Color("2f3f4e")))
 	button.custom_minimum_size = Vector2(46, 36)
-	button.add_theme_stylebox_override("normal", _style(Color("161d26"), TSWTheme.BORDER))
-	button.add_theme_stylebox_override("hover", _style(Color("1e2a38"), TSWTheme.CYAN))
+	button.add_theme_stylebox_override("normal", _style(Color("24313f"), TSWTheme.BORDER))
+	button.add_theme_stylebox_override("hover", _style(Color("2f4254"), TSWTheme.CYAN_SOFT))
 	button.add_theme_stylebox_override("pressed", _style(TSWTheme.CYAN, TSWTheme.CYAN_SOFT))
 	button.focus_mode = Control.FOCUS_NONE
 	button.pressed.connect(_feedback)
@@ -131,13 +132,13 @@ func bind(manager) -> void:
 	_stretch(period)
 
 	var traffic_chip := PanelContainer.new()
-	traffic_chip.add_theme_stylebox_override("panel", TSWTheme.chip(Color("11171f"), TSWTheme.BORDER, 8, 4))
+	traffic_chip.add_theme_stylebox_override("panel", TSWTheme.chip(Color("161f28"), TSWTheme.BORDER, 8, 4))
 	traffic_chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	top.add_child(traffic_chip)
 	traffic_label = _mono(traffic_chip, "", MINT, 12, true)
 
 	var score_chip := PanelContainer.new()
-	score_chip.add_theme_stylebox_override("panel", TSWTheme.chip(Color("11171f"), TSWTheme.BORDER, 8, 4))
+	score_chip.add_theme_stylebox_override("panel", TSWTheme.chip(Color("161f28"), TSWTheme.BORDER, 8, 4))
 	score_chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	top.add_child(score_chip)
 	score = _mono(score_chip, "", WHITE, 12, true)
@@ -187,14 +188,14 @@ func bind(manager) -> void:
 	_stretch(detail)
 	# Bottom navigation bar.
 	var bottom := _bar(column, TSWTheme.BORDER, 1)
-	for section in ["Interlocking", "Lines", "Timetable", "Log", "Settings"]:
+	for section in ["Interlocking", "Lines", "Timetable", "Manage", "Log", "Settings"]:
 		var btn := _button(bottom, section.to_upper(), console.open.bind(section))
 		navigation[section] = btn
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.custom_minimum_size = Vector2(56, 32)
 		TSWTheme.apply_font(btn, TSWTheme.ui_bold(), 11)
-		btn.add_theme_stylebox_override("normal", _style(Color("131922"), TSWTheme.BORDER))
-		btn.add_theme_stylebox_override("hover", _style(Color("1c2836"), TSWTheme.CYAN))
+		btn.add_theme_stylebox_override("normal", _style(Color("222e3b"), TSWTheme.BORDER))
+		btn.add_theme_stylebox_override("hover", _style(Color("2f4254"), TSWTheme.CYAN_SOFT))
 
 	desk.setup(self, game.rail)
 	add_child(console)
@@ -273,8 +274,8 @@ func _build_camera_panel(parent: Control) -> void:
 		lift_button.focus_mode = Control.FOCUS_NONE
 		TSWTheme.apply_font(lift_button, TSWTheme.mono_bold(), 10)
 		lift_button.add_theme_color_override("font_color", WHITE)
-		lift_button.add_theme_stylebox_override("normal", _style(Color("161d26"), TSWTheme.BORDER))
-		lift_button.add_theme_stylebox_override("hover", _style(Color("1e2a38"), TSWTheme.CYAN))
+		lift_button.add_theme_stylebox_override("normal", _style(Color("24313f"), TSWTheme.BORDER))
+		lift_button.add_theme_stylebox_override("hover", _style(Color("2f4254"), TSWTheme.CYAN_SOFT))
 		lift_button.add_theme_stylebox_override("pressed", _style(TSWTheme.CYAN, TSWTheme.CYAN_SOFT))
 		lift_button.button_down.connect(cam.lift.bind(direction))
 		lift_button.button_up.connect(cam.lift.bind(0))
@@ -293,6 +294,13 @@ func _build_camera_panel(parent: Control) -> void:
 	unfollow_btn.add_theme_stylebox_override("normal", _style(Color("452e09"), GOLD))
 	unfollow_btn.add_theme_color_override("font_color", GOLD)
 	unfollow_btn.tooltip_text = "Stop following train (Esc)"
+
+	labels_btn = _button(vbox, "", _toggle_train_labels)
+	labels_btn.custom_minimum_size = Vector2(0, 24)
+	labels_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	TSWTheme.apply_font(labels_btn, TSWTheme.mono_bold(), 10)
+	labels_btn.tooltip_text = "Show or hide floating train names"
+	_sync_labels_button()
 
 func _build_watch_panel(parent: Control) -> void:
 	watch_panel = PanelContainer.new()
@@ -331,7 +339,7 @@ func _build_watch_panel(parent: Control) -> void:
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		btn.clip_text = true
 		TSWTheme.apply_font(btn, TSWTheme.mono_regular(), 11)
-		btn.add_theme_stylebox_override("normal", _style(Color("11161d"), TSWTheme.BORDER))
+		btn.add_theme_stylebox_override("normal", _style(Color("18222c"), TSWTheme.BORDER))
 		upcoming_btns.append(btn)
 
 func _camera():
@@ -355,6 +363,20 @@ func _reset_camera() -> void:
 		cam.reset(false)
 		detail.text = "Camera reset to station overview"
 		_sync_camera_bar()
+
+func _toggle_train_labels() -> void:
+	game.toggle_train_labels()
+	_sync_labels_button()
+	var on := bool(game.settings.get("train_labels", true))
+	detail.text = "Train labels: %s" % ("ON" if on else "OFF")
+
+func _sync_labels_button() -> void:
+	if not labels_btn or not game:
+		return
+	var on := bool(game.settings.get("train_labels", true))
+	labels_btn.text = "LABELS: ON" if on else "LABELS: OFF"
+	labels_btn.add_theme_color_override("font_color", MINT if on else MUTED)
+	labels_btn.add_theme_stylebox_override("normal", _style(TSWTheme.GREEN_DARK if on else Color("24313f"), MINT if on else TSWTheme.BORDER))
 
 func _unfollow_camera() -> void:
 	var cam = _camera()
@@ -440,8 +462,8 @@ func _speed(speed: int) -> void:
 		var active: bool = speed == value
 		var col: Color = TSWTheme.AMBER if value == 0 else TSWTheme.CYAN
 		speeds[value].add_theme_color_override("font_color", TSWTheme.INK if active else WHITE)
-		speeds[value].add_theme_stylebox_override("normal", _style(col if active else Color("161d26"), col if active else TSWTheme.BORDER))
-		speeds[value].add_theme_stylebox_override("hover", _style(col.lightened(0.14) if active else Color("1e2a38"), col))
+		speeds[value].add_theme_stylebox_override("normal", _style(col if active else Color("24313f"), col if active else TSWTheme.BORDER))
+		speeds[value].add_theme_stylebox_override("hover", _style(col.lightened(0.14) if active else Color("2f4254"), col))
 		speeds[value].add_theme_color_override("font_hover_color", TSWTheme.INK if active else WHITE)
 
 func _inspect(target: Object) -> void:
@@ -479,7 +501,10 @@ func _rail_status() -> void:
 		if r.occupant(int(id)) != null:
 			occ += 1
 	sign_button.set_status(occ, r.tracks.size(), 0)
-	score.text = "%d/%d ON TIME" % [r.punctual, r.total]
+	var cash_text := "Rs %d" % game.economy.funds if game.economy != null else ""
+	var stars_text := "★%.1f" % game.rating.stars if game.rating != null else ""
+	var streak_text := " • %d×" % r.streak if r.streak >= 2 else ""
+	score.text = "%d/%d%s • %s %s" % [r.punctual, r.total, streak_text, cash_text, stars_text]
 	wave_label.text = "%d CLEAR" % (r.tracks.size() - occ)
 	peak_label.text = "PEAK %d" % r.max_concurrent_seen
 

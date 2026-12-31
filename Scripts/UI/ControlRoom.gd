@@ -17,7 +17,11 @@ func setup(ui, manager) -> void:
 	hud = ui
 	game = manager
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	backdrop = TSWTheme.box(TSWTheme.BG_MODAL, TSWTheme.CYAN, 2, 1, 0, Color.TRANSPARENT, 3)
+	backdrop = TSWTheme.box(TSWTheme.BG_MODAL, TSWTheme.BORDER_BRIGHT, 5, 1, 0, Color.TRANSPARENT, 2)
+	backdrop.border_color = TSWTheme.BORDER_BRIGHT
+	backdrop.shadow_color = Color(0.02, 0.04, 0.07, 0.62)
+	backdrop.shadow_size = 10
+	backdrop.shadow_offset = Vector2(0, 4)
 	backdrop.content_margin_left = 18
 	backdrop.content_margin_right = 18
 	backdrop.content_margin_top = 12
@@ -130,14 +134,14 @@ func _card_row(text: String, color := TSWTheme.TEXT, accent: Color = TSWTheme.BO
 	caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	return row
 
-func _button(row: Control, text: String, callback: Callable, enabled := true, bg := Color("18222e"), border := TSWTheme.BORDER) -> Button:
+func _button(row: Control, text: String, callback: Callable, enabled := true, bg := Color("24313f"), border := TSWTheme.BORDER) -> Button:
 	var b: Button = hud._button(row, text, callback)
 	b.disabled = not enabled
 	b.mouse_filter = Control.MOUSE_FILTER_PASS if (row == stack or row.get_parent() == stack) else Control.MOUSE_FILTER_STOP
 	b.custom_minimum_size = Vector2(54, 34)
 	TSWTheme.apply_font(b, TSWTheme.mono_bold(), 11)
-	b.add_theme_stylebox_override("normal", TSWTheme.box(bg, border, 2, 1))
-	b.add_theme_stylebox_override("hover", TSWTheme.box(bg.lightened(0.12), TSWTheme.CYAN, 2, 1))
+	b.add_theme_stylebox_override("normal", TSWTheme.box(bg, border, 3, 1))
+	b.add_theme_stylebox_override("hover", TSWTheme.box(bg.lightened(0.12), TSWTheme.CYAN_SOFT, 3, 1))
 	return b
 
 func refresh() -> void:
@@ -150,7 +154,9 @@ func refresh() -> void:
 	timetable_speed.text = "PAUSE" if game.speed else "RUN 1×"
 	close_button.visible = page != "Welcome"
 	backdrop.bg_color = TSWTheme.BG_WELCOME if page == "Welcome" else TSWTheme.BG_MODAL
-	notice.text = "DAY %d   •   %d WAITING   •   %d ON TIME" % [game.cycle.day, game.rail.outer_backlog, game.rail.punctual]
+	var cash_val: int = int(game.economy.funds) if game.economy != null else 0
+	var stars_val: float = float(game.rating.stars) if game.rating != null else 3.0
+	notice.text = "DAY %d   •   Rs %d   •   ★ %.1f   •   %d WAITING   •   %d ON TIME" % [game.cycle.day, cash_val, stars_val, game.rail.outer_backlog, game.rail.punctual]
 	match page:
 		"Welcome":
 			title.text = "INDIAN RAILWAYS  •  DISPATCH SIMULATOR"
@@ -227,8 +233,43 @@ func refresh() -> void:
 					var btn_label := "MOVE" if selected.platform > 0 else "ROUTE"
 					_button(line, btn_label, _route.bind(selected, id), rail.available(selected, id), TSWTheme.GREEN_DARK, TSWTheme.GREEN)
 				_button(line, "CAM", _focus_line.bind(id), true, Color("141a22"))
+		"Manage":
+			_line("STATION PERFORMANCE & ECONOMY", TSWTheme.CYAN_SOFT, 12, TSWTheme.mono_bold())
+			var net_today: int = int(game.economy.funds) - int(game.economy.opening_balance)
+			var net_sign := "+" if net_today >= 0 else ""
+			_card_row("CASH: Rs %d   •   NET TODAY: %sRs %d   •   RATING: ★ %.2f (%d%%)" % [game.economy.funds, net_sign, net_today, game.rating.stars, roundi(game.rating.satisfaction)], TSWTheme.TEXT, TSWTheme.CYAN)
+			_card_row("PUNCTUALITY: %d%%   •   STREAK: %d (BEST %d)   •   OVERTAKES: %d" % [roundi(float(game.rating.scores.get("punctuality", 75.0))), game.rail.streak, game.rail.best_streak, game.rail.overtakes], TSWTheme.GREEN if game.rail.streak >= 3 else TSWTheme.TEXT, TSWTheme.GREEN if game.rail.streak >= 3 else TSWTheme.BORDER)
+			var offer: Dictionary = game.contracts.offer
+			if not offer.is_empty():
+				_line("DAILY CONTRACT", TSWTheme.CYAN_SOFT, 12, TSWTheme.mono_bold())
+				var c_status := "PENDING"
+				if game.contracts.decision == 1:
+					c_status = "ACTIVE • %d/%d SERVED • %d ON TIME" % [game.contracts.served, int(offer.minimum), game.contracts.punctual]
+				elif game.contracts.decision == -1:
+					c_status = "DECLINED"
+				var c_row := _card_row("%s (%s) • %d+ trains, %d%% on time • Reward Rs %d\n%s" % [String(offer.title), String(offer.kind).to_upper(), int(offer.minimum), int(offer.percent), int(offer.reward), c_status], TSWTheme.AMBER if game.contracts.decision == 1 else TSWTheme.TEXT, TSWTheme.AMBER)
+				if game.contracts.decision == 0:
+					_button(c_row, "ACCEPT", _accept_contract, true, TSWTheme.GREEN_DARK, TSWTheme.GREEN)
+					_button(c_row, "SKIP", _decline_contract, true, Color("281315"), TSWTheme.RED)
+			_line("TODAY'S LEDGER", TSWTheme.CYAN_SOFT, 12, TSWTheme.mono_bold())
+			var lg: Dictionary = game.economy.ledger
+			_card_row("Fares +Rs %d  •  Retail +Rs %d  •  Bonuses +Rs %d  •  Contracts +Rs %d\nWages Rs %d  •  Utilities Rs %d  •  Fines Rs %d  •  Build Rs %d" % [
+				int(lg.get(&"fares", 0)), int(lg.get(&"retail", 0)), int(lg.get(&"bonus", 0)), int(lg.get(&"contracts", 0)),
+				int(lg.get(&"wages", 0)), int(lg.get(&"utilities", 0)), int(lg.get(&"fines", 0)), int(lg.get(&"construction", 0))
+			], TSWTheme.TEXT_MUTED, TSWTheme.BORDER)
+			_line("STATION UPGRADES", TSWTheme.CYAN_SOFT, 12, TSWTheme.mono_bold())
+			for key in game.upgrade_catalog:
+				var info: Array = game.upgrade_catalog[key]
+				var owned: bool = game.has_upgrade(String(key))
+				var cost := int(info[1])
+				var can_buy: bool = not owned and game.economy.funds >= cost and not game.training
+				var u_row := _card_row("%s — %s" % [String(info[0]), String(info[2])], TSWTheme.GREEN if owned else TSWTheme.TEXT, TSWTheme.GREEN if owned else TSWTheme.BORDER)
+				if owned:
+					_button(u_row, "OWNED", func(): pass, false, TSWTheme.GREEN_DARK, TSWTheme.GREEN)
+				else:
+					_button(u_row, "Rs %d" % cost, _buy_upgrade.bind(String(key)), can_buy, TSWTheme.GREEN_DARK if can_buy else Color("161d26"), TSWTheme.GREEN if can_buy else TSWTheme.BORDER)
 		"Log":
-			lesson_targets.results = _line("%d services   •   %d on time   •   Passes %d   •   Peak %d" % [game.rail.total,game.rail.punctual,game.rail.overtakes,game.rail.max_concurrent_seen],TSWTheme.CYAN_SOFT,13)
+			lesson_targets.results = _line("%d services   •   %d on time   •   Streak %d (Best %d)   •   Passes %d   •   Peak %d   •   Rs %d   •   ★ %.1f" % [game.rail.total,game.rail.punctual,game.rail.streak,game.rail.best_streak,game.rail.overtakes,game.rail.max_concurrent_seen,game.economy.funds,game.rating.stars],TSWTheme.CYAN_SOFT,13)
 			for message in game.rail.history:
 				_line(message, TSWTheme.TEXT_MUTED, 12, TSWTheme.mono_regular())
 		"Timetable":
@@ -250,7 +291,7 @@ func refresh() -> void:
 				row.add_child(slider)
 			_line("GRAPHICS", TSWTheme.CYAN_SOFT, 11, TSWTheme.mono_bold())
 			_quality_picker()
-			var toggles := {"rain": "RAIN & WET SURFACES", "shadows": "SUN SHADOWS", "battery": "BATTERY SAVER • 30 FPS", "haptics": "HAPTICS"}
+			var toggles := {"train_labels": "FLOATING TRAIN NAMES", "rain": "RAIN & WET SURFACES", "shadows": "SUN SHADOWS", "battery": "BATTERY SAVER • 30 FPS", "haptics": "HAPTICS"}
 			for key in toggles:
 				var row := _card_row(toggles[key], TSWTheme.TEXT, TSWTheme.BORDER)
 				lesson_targets[key] = row
@@ -343,4 +384,18 @@ func _quality(value: int) -> void:
 func _toggle(key: String) -> void:
 	game.settings[key] = not game.settings[key]
 	game.apply_graphics()
+	if key == "train_labels" and hud and hud.has_method("_sync_labels_button"):
+		hud._sync_labels_button()
+	refresh()
+
+func _buy_upgrade(key: String) -> void:
+	game.buy_upgrade(key)
+	refresh()
+
+func _accept_contract() -> void:
+	game.accept_contract()
+	refresh()
+
+func _decline_contract() -> void:
+	game.decline_contract()
 	refresh()

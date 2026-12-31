@@ -1,21 +1,21 @@
 {
   "fleet": {
     "local": {
-      "name": "Suburban EMU",
+      "name": "69102 ADI–BRC MEMU",
       "cars": 4,
       "pitch": 20,
       "dwell": 9,
       "reward": 100
     },
     "express": {
-      "name": "WAP-7 Express",
+      "name": "12933 Karnavati SF Express",
       "cars": 6,
       "pitch": 23,
       "dwell": 12,
       "reward": 175
     },
     "rajdhani": {
-      "name": "Rajdhani Express",
+      "name": "12957 Swarna Jayanti Rajdhani",
       "cars": 7,
       "pitch": 22,
       "dwell": 13,
@@ -24,7 +24,7 @@
       "engine": "wap7"
     },
     "vande": {
-      "name": "Vande Bharat",
+      "name": "20901 Vande Bharat Express",
       "cars": 6,
       "pitch": 24,
       "dwell": 10,

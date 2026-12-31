@@ -3,10 +3,16 @@ extends PanelContainer
 const S := TrainController.State
 const KIND_LABELS := {
 	"local": "MEMU",
+	"memu_annd": "MEMU",
+	"memu_vg": "MEMU",
+	"memu_gnc": "MEMU",
+	"memu_cross": "MEMU",
 	"express": "TEJAS",
 	"gatimaan": "GATIMAAN",
 	"superfast": "SUPERFAST",
 	"rajdhani": "RAJDHANI",
+	"duronto": "DURONTO",
+	"intercity": "INTERCITY",
 	"vande": "VANDE",
 	"goods": "FREIGHT",
 	"sleeper": "SLEEPER",

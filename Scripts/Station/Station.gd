@@ -13,6 +13,10 @@ var sky_material := ShaderMaterial.new()
 var scattering := ShaderMaterial.new()
 var shafts := MeshInstance3D.new()
 var lamp_shader: ShaderMaterial
+var yard_lamp_shader: ShaderMaterial
+var lamp_bulb_mat: StandardMaterial3D
+var yard_surface_mats: Array[ShaderMaterial] = []
+var yard_lights: Array[OmniLight3D] = []
 var sky_tick := -1
 
 func _sky() -> void:
@@ -60,6 +64,72 @@ func _yaw_part(key: String, center: Vector3, size: Vector3, yaw: float) -> void:
 func _build_throat_crossovers() -> void:
 	_build_ladder(1)
 	_build_ladder(-1)
+	_build_approach_lamps()
+
+func _build_approach_lamps() -> void:
+	# Overhead gantry lamps spanning the approach and departure tracks.
+	for direction in [-1, 1]:
+		for z in range(-325, -90, 32):
+			var gz := float(z * direction)
+			for lx in [-42.0, -14.0, 14.0, 42.0]:
+				_part("jct_frame", Vector3(lx, 7.26, gz), Vector3(3.2, 0.14, 0.42))
+				_part("yard_lamp", Vector3(lx, 7.14, gz), Vector3(2.9, 0.1, 0.34))
+
+func _place_street_lamp_models() -> void:
+	var lamp_path := "res://Models/Traffic/street_lamp_01/street_lamp_01_1k.gltf"
+	if not ResourceLoader.exists(lamp_path):
+		return
+	var packed := load(lamp_path) as PackedScene
+	if not packed:
+		return
+	var holder := Node3D.new()
+	holder.name = "ApproachStreetLamps"
+	add_child(holder)
+	lamp_bulb_mat = StandardMaterial3D.new()
+	lamp_bulb_mat.albedo_color = Color("fff2cf")
+	lamp_bulb_mat.emission_enabled = true
+	lamp_bulb_mat.emission = Color("ffd996")
+	lamp_bulb_mat.emission_energy_multiplier = 0.2
+	lamp_bulb_mat.roughness = 0.2
+	var source := packed.instantiate()
+	for mesh_node in source.find_children("*", "MeshInstance3D", true, false):
+		var mi := mesh_node as MeshInstance3D
+		if not mi or not mi.mesh:
+			continue
+		for s in mi.mesh.get_surface_count():
+			var mat := mi.mesh.surface_get_material(s)
+			if mat and "bulb" in mat.resource_name.to_lower():
+				mi.set_surface_override_material(s, lamp_bulb_mat)
+	for direction in [-1, 1]:
+		for z in range(94, 331, 38):
+			var gz := float(z * direction)
+			for side in [-1, 1]:
+				var inst := source.duplicate() as Node3D
+				inst.position = Vector3(float(side * 56), 0.0, gz)
+				inst.scale = Vector3.ONE * 2.3
+				inst.rotation.y = PI * 0.5 if side < 0 else -PI * 0.5
+				holder.add_child(inst)
+	source.free()
+
+func _install_yard_lights() -> void:
+	# Stay within project.godot's max_renderable_lights=8 (1 sun + 6 yard lights).
+	for light in yard_lights:
+		if is_instance_valid(light):
+			light.queue_free()
+	yard_lights.clear()
+	for direction in [-1, 1]:
+		for dist in [125.0, 210.0, 295.0]:
+			var light := OmniLight3D.new()
+			light.name = "YardLight_%s_%d" % ["N" if direction < 0 else "S", int(dist)]
+			light.position = Vector3(0.0, 9.5, direction * dist)
+			light.light_color = Color("ffd89e")
+			light.light_energy = 0.0
+			light.omni_range = 150.0
+			light.omni_attenuation = 0.65
+			light.shadow_enabled = false
+			light.visible = false
+			add_child(light)
+			yard_lights.append(light)
 
 func _build_ladder(direction: int) -> void:
 	# Shared segments are drawn once even if several routes use them.
@@ -131,8 +201,11 @@ func construct(data: Dictionary, preparing_bake := false) -> void:
 	_material("jct_warning", "ffb414")
 	_material("jct_frame", "364550", 0.5, 0.42)
 	_material("jct_cream", "dcb473")
+	_material("yard_lamp", "ffefc2")
 	materials.lamp.emission_enabled = true
 	materials.lamp.emission = Color("ffedca")
+	materials.yard_lamp.emission_enabled = true
+	materials.yard_lamp.emission = Color("ffdfa8")
 	_sky()
 	_part("paving", Vector3(0,-0.2,0), Vector3(650,0.35,780))
 	for platform in data.platforms:
@@ -155,6 +228,10 @@ func construct(data: Dictionary, preparing_bake := false) -> void:
 		cube.material = preload("res://Scripts/Station/SurfaceLibrary.gd").surface(key,materials[key])
 		if key == "lamp":
 			lamp_shader = cube.material as ShaderMaterial
+		elif key == "yard_lamp":
+			yard_lamp_shader = cube.material as ShaderMaterial
+		elif key in ["paving", "track", "jct_track", "sleeper", "jct_sleeper", "steel", "jct_steel", "jct_frame"]:
+			yard_surface_mats.append(cube.material as ShaderMaterial)
 		var mesh := MultiMesh.new()
 		mesh.transform_format = MultiMesh.TRANSFORM_3D
 		mesh.mesh = cube
@@ -170,6 +247,8 @@ func construct(data: Dictionary, preparing_bake := false) -> void:
 		return
 	batches.clear()
 	_install_lighting(data.code)
+	_place_street_lamp_models()
+	_install_yard_lights()
 
 func _install_lighting(code: String) -> void:
 	var custom := "res://Materials/Baked/%s.tscn" % code
@@ -326,7 +405,18 @@ func illuminate(minute: int) -> void:
 	$Sun.light_energy = sunlight*(0.79+daylight*0.16)
 	if lamp_shader:
 		lamp_shader.set_shader_parameter("glow",2.4-daylight*2.0)
-	atmosphere.ambient_light_energy = lerpf(1.23,0.62,daylight)
+	var night_factor := 1.0 - daylight
+	if yard_lamp_shader:
+		yard_lamp_shader.set_shader_parameter("glow",0.15+night_factor*3.6)
+	if lamp_bulb_mat:
+		lamp_bulb_mat.emission_energy_multiplier = 0.2 + night_factor * 4.5
+	for smat in yard_surface_mats:
+		if smat:
+			smat.set_shader_parameter("yard_glow", night_factor * 0.95)
+	for light in yard_lights:
+		light.visible = night_factor > 0.02
+		light.light_energy = night_factor * 8.0
+	atmosphere.ambient_light_energy = lerpf(1.65,0.62,daylight)
 	shafts.visible = sunlight>0.01
 	scattering.set_shader_parameter("sun_dir",direction)
 	scattering.set_shader_parameter("intensity",sunlight*(0.67-daylight*0.47))
