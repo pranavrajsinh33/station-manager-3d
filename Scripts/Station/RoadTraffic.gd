@@ -25,6 +25,7 @@ func _ready() -> void:
 
 func spawn(index: int,x: float,z: float,direction: int) -> Node3D:
 	var vehicle := VEHICLES[index].instantiate() as Node3D
+	preload("res://Scripts/Station/SurfaceLibrary.gd").paint_import(vehicle)
 	for mesh in vehicle.find_children("*","MeshInstance3D",true,false):
 		mesh.visibility_range_end = 145
 		mesh.visibility_range_end_margin = 10

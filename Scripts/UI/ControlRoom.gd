@@ -317,7 +317,7 @@ func _signals(row: Control, t: TrainController) -> void:
 	for outbound in [false, true]:
 		var green := t.green if outbound else t.entry_green
 		var enabled := t.can_clear_exit() if outbound else t.can_clear_entry()
-		var caption := ("EXIT" if outbound else "ENTRY") + (" ●" if green else " ○")
+		var caption := ("EXIT" if outbound else "ENTRY %d" % t.approach_lane) + (" ●" if green else " ○")
 		var b := _button(row, caption, _signal_press.bind(t, outbound), enabled)
 		var style: StyleBoxFlat = TSWTheme.box(TSWTheme.GREEN_DARK if green else TSWTheme.RED_DARK, TSWTheme.GREEN if green else TSWTheme.RED, 2, 1)
 		for state in ["disabled", "normal", "hover"]:

@@ -39,7 +39,7 @@ func store_game(g) -> void:
 	var trains := []
 	for t in r.active:
 		var row := {}
-		for key in ["id","uid","kind","destination","required","state","platform","age","timer","dwell","start_z","start_x","scored","entry_green","green","motion_rate","due","scheduled_at","priority","wave_tag","delay_ticks","penalty_paid"]:
+		for key in ["id","uid","kind","destination","required","state","platform","age","timer","dwell","start_z","start_x","spawn_z","staging","approach_lane","scored","entry_green","green","motion_rate","due","scheduled_at","priority","wave_tag","delay_ticks","penalty_paid"]:
 			row[key] = t.get(key)
 		trains.append(row)
 	var state := {
@@ -66,6 +66,8 @@ func restore(g) -> void:
 			g.cycle.period = DayCycleManager.PERIODS[minute]
 	g.last_report = s.get("report", {})
 	r.summary = String(s.get("summary", ""))
+	for old in r.active:
+		old.release()
 	r.active.clear()
 	var migrating := not s.has("paced_schedule")
 	r.apply_level(int(s.get("shift_level",1)),bool(s.get("expanded",false)),int(s.cursor) if migrating else -1,float(s.elapsed))
@@ -101,12 +103,15 @@ func restore(g) -> void:
 			else:
 				continue
 		var train := TrainController.new(matched_row, fleet_dict)
-		if int(record.get("platform", 0)) > 0:
-			train.route(int(record.platform), r.world)
-		for key in ["uid","state","platform","age","timer","dwell","start_z","start_x","scored","entry_green","green","motion_rate","due","scheduled_at","priority","wave_tag","delay_ticks","penalty_paid"]:
+		var origin := int(record.get("approach_lane",0))
+		if origin<1 or origin>RailLayout.COUNT:
+			origin = int(record.get("platform",0))
+		if origin>0:
+			train.arrive_on(origin,r.world)
+		for key in ["uid","state","platform","age","timer","dwell","start_z","start_x","spawn_z","staging","approach_lane","scored","entry_green","green","motion_rate","due","scheduled_at","priority","wave_tag","delay_ticks","penalty_paid"]:
 			if not record.has(key):
 				continue
-			if key in ["uid","state","platform","priority","delay_ticks","penalty_paid"]:
+			if key in ["uid","state","platform","approach_lane","priority","delay_ticks","penalty_paid"]:
 				train.set(key, int(record[key]))
 			elif key in ["scored","entry_green","green"]:
 				train.set(key, bool(record[key]))
@@ -123,11 +128,29 @@ func restore(g) -> void:
 			elif train.state == TrainController.State.THROUGH:
 				train.timer *= 31.0/TrainController.THROUGH_SPEED
 		if train.model:
+			if not record.has("approach_lane"):
+				# Previous saves placed the outer stop inside today's junction.
+				for lane in range(1,RailLayout.COUNT+1):
+					if is_equal_approx(train.start_x,RailLayout.rail(lane)):
+						train.approach_lane = lane
+				train.staging = 1.0
+				if train.state == TrainController.State.THROUGH:
+					# Keep the existing longitudinal progress of a moving pass.
+					train.approach_lane = train.platform
+				else:
+					train.start_z = train.outer_z
+					if train.state == TrainController.State.APPROACH and not migrating:
+						train.timer *= TrainController.APPROACH_SECONDS/15.0
+				if not train.required and train.state in [TrainController.State.APPROACH,TrainController.State.OUTER]:
+					train.due += 4.0
+			train.model.set_meta("lane",train.approach_lane)
+			train.prepare_path()
+			if train.state not in [TrainController.State.OUTER,TrainController.State.HELD,TrainController.State.APPROACH,TrainController.State.THROUGH]:
+				train.model.set_meta("lane",train.platform)
 			if train.state in [TrainController.State.OUTER, TrainController.State.HELD]:
-				train.staging = 1.0
-				train.model.position = Vector3(RailLayout.rail(train.platform), 0, train.outer_z)
+				train.model.position = Vector3(train.start_x,0,train.start_z)
+				train.model.rail_distance = train.start_distance
 			else:
-				train.staging = 1.0
 				train.model.position = Vector3(RailLayout.rail(train.platform), 0, 0)
 			if train.state in [TrainController.State.BOARD, TrainController.State.READY, TrainController.State.UNLOAD]:
 				train.model.open_doors(train.platform, minf(1, train.dwell))

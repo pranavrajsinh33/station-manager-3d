@@ -12,6 +12,7 @@ var style: int
 func setup(asset: PackedScene, variant: int) -> void:
 	style = variant
 	var model := asset.instantiate() as Node3D
+	preload("res://Scripts/Station/SurfaceLibrary.gd").paint_import(model)
 	add_child(model)
 	rig = model.find_children("*","Skeleton3D",true,false)[0] as Skeleton3D
 	for bone in BONES:

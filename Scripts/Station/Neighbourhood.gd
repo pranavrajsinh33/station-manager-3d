@@ -3,6 +3,8 @@ extends RefCounted
 var site
 var rng := RandomNumberGenerator.new()
 var foliage := []
+var roots: Array[Transform3D] = []
+var shelter: Array[float] = []
 var shift := 0.0
 
 func part(key: String, x: float,y: float,z: float,w: float,h: float,d: float,angle := 0.0) -> void:
@@ -26,7 +28,7 @@ func populate(station) -> void:
 	var palette := {
 		"terracotta":"c66342","cream":"dcb473","mint":"529b92","ochre":"dd913f",
 		"asphalt":"414649","taxi":"247455","rubber":"191e22","awning":"9f3833",
-		"brick":"935643","lit":"ffdb9a","bark":"675442"
+		"brick":"935643","lit":"ffdb9a","bark":"675442","roof":"b25431","ridge":"866748","cockpit":"493529"
 	}
 	for key in palette:
 		site._material(key,palette[key])
@@ -62,6 +64,8 @@ func populate(station) -> void:
 			_landscape(style)
 			continue
 		for z in range(-165,166,15):
+			if side == -1 and z >= 45 and z <= 105:
+				continue
 			if side == -1 and abs(z) <= 30 and style in ["clock","arches","fort","palace"]:
 				continue
 			if abs(z)>10 and rng.randf()<0.19:
@@ -69,6 +73,8 @@ func populate(station) -> void:
 				continue
 			_block(side,z)
 		for z in range(-180,181,24):
+			if side == -1:
+				continue
 			var h := rng.randf_range(19,58)
 			part("paving",side*72,h/2,z,23,h,21)
 			for level in range(4,int(h),4):
@@ -82,7 +88,7 @@ func populate(station) -> void:
 			signboard(["CHAI  •  COFFEE","TICKETS","BOOK STALL"][j],side*15,2.84,z,-side,0.008)
 			for n in 10:
 				part("awning" if n%2 else "cream",side*14.68,2.41,z-2.16+n*0.48,1.25,0.085,0.48,side*0.21)
-			part("terracotta",side*17,3.23,z,4.1,0.19,5)
+			part("roof",side*17,3.23,z,4.1,0.19,5)
 		for z in [-27,27]:
 			part("warning",side*12.9,3.05,z,0.16,1.18,5.8)
 			for dz in [-2.57,2.57]:
@@ -98,17 +104,18 @@ func populate(station) -> void:
 	for z in [-1,1]:
 		for i in range(-7,8):
 			var h := rng.randf_range(9,38)
-			part("cream",i*18,h/2,z*228,16,h,16)
+			part("cream",i*18,h/2,(RailLayout.PORTAL-36 if z<0 else 228.0),16,h,16)
 			for level in range(3,int(h),3):
-				part("frame",i*18,level,z*219.9,14,1.3,0.2)
+				part("frame",i*18,level,(RailLayout.PORTAL-27.9 if z<0 else 219.9),14,1.3,0.2)
 	_canopies()
+	preload("res://Scripts/Station/Riverbank.gd").new().build(site)
 
 func _tunnel_portals() -> void:
 	# Multi-track cut-and-cover portals at both corridor ends so trains emerge
 	# from and disappear into real dark tunnels instead of popping in/out of void.
 	for dir in [-1, 1]:
-		var face_z: float = float(dir) * 192.0
-		var deep_z: float = float(dir) * 224.0
+		var face_z: float = RailLayout.PORTAL if dir<0 else 192.0
+		var deep_z: float = face_z+dir*32.0
 		# Retaining wall piers between and outside the 4 track pairs.
 		for pier_x in [-61.0, -28.0, 0.0, 28.0, 61.0]:
 			var pier_w := 28.4 if absf(pier_x) > 50.0 else 18.4
@@ -136,7 +143,7 @@ func _block(side: int,z: float) -> void:
 	var finish: String = ["cream","terracotta","mint","ochre"][rng.randi_range(0,3)]
 	var h := floors*3.15
 	part(finish,side*45,h/2,z,16,h,14)
-	part("slab",side*45,h,z,16.8,0.32,14.8)
+	part("roof",side*45,h,z,16.8,0.32,14.8)
 	part("rubber",side*41,h+1.1,z-3,2.1,2.2,2.1)
 	part("steel",side*44,h+2,z+3,0.06,4,0.06)
 	for floor_index in floors:
@@ -149,38 +156,57 @@ func _block(side: int,z: float) -> void:
 			part("steel",side*35.6,y+1.1,z,0.07,0.07,7)
 			part("slab",side*36.7,y+0.82,z+5,0.58,0.67,1.04)
 
+func _branch(a: Vector3,b: Vector3,width: float) -> void:
+	var axis := b-a
+	var basis := Basis(Quaternion(Vector3.UP,axis.normalized()))
+	site.batches.bark.append(Transform3D(basis*Basis.from_scale(Vector3(width,axis.length(),width)),(a+b)*0.5))
+
 func _tree(x: float,z: float) -> void:
 	var h := rng.randf_range(4.3,7.4)
-	part("bark",x,h*0.43,z,0.32,h*0.86,0.32)
-	for i in 6:
-		var angle := i*TAU/5
-		var r := rng.randf_range(1.3,2.35)
-		var pos := Vector3(x+cos(angle)*1.35,h+rng.randf_range(-1,1),z+sin(angle)*1.35)
-		if i == 5:
-			pos = Vector3(x,h+1.3,z)
-		pos.x += shift
-		foliage.append(Transform3D(Basis.from_scale(Vector3(r,r*1.17,r)),pos))
+	var base := Vector3(x+shift,0,z)
+	var ground := 0.27 if absf(absf(x)-35.0)<0.1 else 0.015
+	roots.append(Transform3D(Basis.from_scale(Vector3(7,1,7)),base+Vector3.UP*ground))
+	var fork := base+Vector3.UP*h*0.58
+	_branch(base,fork,0.34)
+	for i in 8:
+		var angle := i*2.4
+		var outward := Vector3(cos(angle),0,sin(angle))
+		var elbow := fork+outward*0.88+Vector3.UP*h*0.19
+		var tip := base+outward*(1.85 if i<6 else 0.65)+Vector3.UP*(h+rng.randf_range(-0.85,0.5)+(1.4 if i>=6 else 0.0))
+		_branch(fork,elbow,0.17)
+		_branch(elbow,tip,0.105)
+		for j in 3:
+			var end := tip+Vector3(rng.randf_range(-0.8,0.8),rng.randf_range(-0.75,0.85),rng.randf_range(-0.8,0.8))
+			_branch(elbow,end,0.055)
+			var exposure := clampf(0.58+(end.y-h)*0.16+0.12*end.distance_to(base+Vector3.UP*h),0.35,1.0)
+			for k in 2:
+				var rot := Basis(Vector3.UP,angle+k*PI/2)*Basis(Vector3.RIGHT,rng.randf_range(-1.1,1.1))
+				foliage.append(Transform3D(rot*Basis.from_scale(Vector3(2.55,2.45,1)),end))
+				shelter.append(exposure if k==0 else exposure*0.77)
 
 func _canopies() -> void:
-	var sphere := SphereMesh.new()
-	sphere.radius = 1
-	sphere.height = 2
-	sphere.radial_segments = 10
-	sphere.rings = 5
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	sphere.material = mat
-	var mesh := MultiMesh.new()
-	mesh.mesh = sphere
-	mesh.transform_format = MultiMesh.TRANSFORM_3D
-	mesh.use_colors = true
-	mesh.instance_count = foliage.size()
-	for i in foliage.size():
-		mesh.set_instance_transform(i,foliage[i])
-		mesh.set_instance_color(i,Color("304f36").lerp(Color("809447"),rng.randf()))
-	var trees := MultiMeshInstance3D.new()
-	trees.multimesh = mesh
-	site.add_child(trees)
+	for leaves in [true,false]:
+		var cards: Array = foliage if leaves else roots
+		var mat := ShaderMaterial.new()
+		mat.shader = preload("res://Shaders/Foliage.gdshader") if leaves else preload("res://Shaders/RootShade.gdshader")
+		var quad := QuadMesh.new()
+		if not leaves:
+			quad.orientation = PlaneMesh.FACE_Y
+		quad.material = mat
+		var mesh := MultiMesh.new()
+		mesh.mesh = quad
+		mesh.transform_format = MultiMesh.TRANSFORM_3D
+		mesh.use_custom_data = leaves
+		mesh.instance_count = cards.size()
+		for i in cards.size():
+			mesh.set_instance_transform(i,cards[i])
+			if leaves:
+				mesh.set_instance_custom_data(i,Color(shelter[i],0,0,1))
+		var trees := MultiMeshInstance3D.new()
+		trees.multimesh = mesh
+		if not leaves:
+			trees.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		site.add_child(trees)
 
 func _bridge() -> void:
 	part("frame",0,8.4,-39,112,0.54,3.4)
@@ -232,18 +258,6 @@ func _landscape(style: String) -> void:
 		if style == "garden":
 			part("awning",-42,0.46,z,2,0.84,4)
 			part("warning",-46,0.46,z,2,0.84,4)
-		else:
-			var hill := MeshInstance3D.new()
-			var dome := SphereMesh.new()
-			dome.radius = 1
-			dome.height = 2
-			dome.radial_segments = 16
-			dome.rings = 8
-			dome.material = site.materials.park
-			hill.mesh = dome
-			hill.position = Vector3(rng.randf_range(-139,-101),-4,z)
-			hill.scale = Vector3(49,rng.randf_range(21,55),32)
-			site.add_child(hill)
 
 func _facade(style: String) -> void:
 	part("accent",-45,5.6,0,14,11.2,72)
@@ -269,7 +283,7 @@ func _facade(style: String) -> void:
 			var dome := SphereMesh.new()
 			dome.radius = 3.58
 			dome.height = 7.16
-			dome.material = site.materials.ochre
+			dome.material = preload("res://Scripts/Station/SurfaceLibrary.gd").surface("roof",site.materials.ochre)
 			roof.mesh = dome
 			roof.position = Vector3(-39+shift,h,z)
 			site.add_child(roof)

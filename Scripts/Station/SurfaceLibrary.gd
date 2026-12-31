@@ -1,46 +1,60 @@
 extends RefCounted
 
 const SHADER := preload("res://Shaders/StationSurface.gdshader")
-# Projection scale in metres, texture folder, colour tint, and wear intensity.
-const SURFACES := {
-	"paving": [3.2, "paving", Color("b5aba0"), 0.08],
-	"slab": [2.2, "slab", Color("ece4d2"), 0.09],
-	"track": [1.3, "track", Color("807671"), 0.22],
-	"sleeper": [1.5, "sleeper", Color("9c8270"), 0.12],
-	"steel": [1.1, "steel", Color("dde6ec"), 0.08],
-	"wood": [1.6, "wood", Color("d8aa7c"), 0.08],
-	"asphalt": [3.4, "asphalt", Color("8b929c"), 0.10],
-	# Unbaked junction & tunnel extensions share the same real CC0 PBR textures.
-	"jct_track": [1.3, "track", Color("807671"), 0.22],
-	"jct_sleeper": [1.5, "sleeper", Color("9c8270"), 0.12],
-	"jct_steel": [1.1, "steel", Color("e4ecf2"), 0.07],
-	"jct_cream": [2.8, "slab", Color("e6c89a"), 0.07]
+const FINISH := {
+	"bark":1, "wood":2, "sleeper":2, "jct_sleeper":2, "roof":3,
+	"cream":4, "terracotta":4, "mint":4, "ochre":4, "jct_cream":4,
+	"paving":4, "brick":5, "track":6, "jct_track":6, "asphalt":6,
+	"park":7, "ridge":8, "cockpit":9, "steel":10, "jct_steel":10,
+	"frame":10, "adi_ribs":10, "adi_trim":10
 }
 
 static func surface(key: String, fallback: StandardMaterial3D) -> Material:
-	if key=="adi_tactile":
-		var strip := ShaderMaterial.new()
-		strip.shader = preload("res://Shaders/TactileStrip.gdshader")
-		return strip
-	if not SURFACES.has(key):
-		return fallback
-	var cfg: Array = SURFACES[key]
-	var tex_dir: String = cfg[1]
 	var mat := ShaderMaterial.new()
+	if key=="adi_tactile":
+		mat.shader = preload("res://Shaders/TactileStrip.gdshader")
+		return mat
+	if key=="glass":
+		mat.shader = preload("res://Shaders/Canopy.gdshader")
+		return mat
 	mat.shader = SHADER
+	mat.set_shader_parameter("finish", FINISH.get(key,0))
 	mat.set_shader_parameter("tint", fallback.albedo_color)
 	mat.set_shader_parameter("metal", fallback.metallic)
 	mat.set_shader_parameter("roughness", fallback.roughness)
-	mat.set_shader_parameter("tile_m", float(cfg[0]))
-	mat.set_shader_parameter("wear", float(cfg[3]))
-	mat.set_shader_parameter("is_slab", key == "slab")
-	mat.set_shader_parameter("is_ballast", key == "track" or key == "jct_track")
-	for file in ["base", "normal", "orm"]:
-		var path := "res://Textures/%s/%s" % [tex_dir, file]
-		var source := path + ".png" if ResourceLoader.exists(path + ".png") else path + ".jpg"
-		if not ResourceLoader.exists(source):
-			return mat
-		mat.set_shader_parameter(file + "_map", load(source))
-	mat.set_shader_parameter("tint", cfg[2])
-	mat.set_shader_parameter("use_maps", true)
+	if fallback.emission_enabled:
+		mat.set_shader_parameter("glow",fallback.emission_energy_multiplier)
 	return mat
+
+# Keep authored skins, glazing and lit effects. Flat opaque paint shares one
+# object-space shader per source material, even across pooled instances.
+static var paints := {}
+
+static func paint_import(root: Node3D, architecture := false) -> void:
+	var nodes := root.find_children("*","MeshInstance3D",true,false)
+	if root is MeshInstance3D:
+		nodes.append(root)
+	for node in nodes:
+		var instance := node as MeshInstance3D
+		if not instance.mesh or instance.material_override:
+			continue
+		for i in instance.mesh.get_surface_count():
+			var src := instance.get_active_material(i) as StandardMaterial3D
+			if not src or src.albedo_texture or src.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or src.emission_enabled:
+				continue
+			if not paints.has(src):
+				var finish := "cream" if architecture and src.metallic<0.25 else "frame"
+				var paint := surface(finish,src) as ShaderMaterial
+				paint.set_shader_parameter("local_space",true)
+				paint.set_shader_parameter("vertex_paint",src.vertex_color_use_as_albedo)
+				paints[src] = paint
+			instance.set_surface_override_material(i,paints[src])
+
+static func enamel(color: Color, energy := 0.0) -> ShaderMaterial:
+	var paint := ShaderMaterial.new()
+	paint.shader = SHADER
+	paint.set_shader_parameter("tint",color)
+	paint.set_shader_parameter("local_space",true)
+	paint.set_shader_parameter("glow",energy)
+	paint.set_shader_parameter("roughness",0.36)
+	return paint

@@ -25,7 +25,7 @@ var settings: Dictionary
 var targets := {}
 var rolling := {}
 var moving_trains := {}
-var last_axle_z := {}
+var last_axle_distance := {}
 const JOINT_SPACING := 13.0
 const AXLE_SPACING := 2.5
 var scene: Node3D
@@ -172,7 +172,7 @@ func clear_train(id: String) -> void:
 	var source = rolling.get(id)
 	rolling.erase(id)
 	moving_trains.erase(id)
-	last_axle_z.erase(id)
+	last_axle_distance.erase(id)
 	if is_instance_valid(source):
 		source.stop()
 
@@ -180,7 +180,7 @@ func train_sound(t: TrainController) -> void:
 	if not t or not is_instance_valid(t.model) or not clips.has("rumble"):
 		return
 	moving_trains[t.id] = t
-	last_axle_z[t.id] = t.model.position.z
+	last_axle_distance[t.id] = t.model.rail_distance
 	var current_src = rolling.get(t.id)
 	if not is_instance_valid(current_src):
 		var source := AudioStreamPlayer3D.new()
@@ -202,13 +202,14 @@ func train_sound(t: TrainController) -> void:
 
 func _wheel_impacts(t: TrainController, amount: float) -> void:
 	var at := t.model.position
-	var previous := float(last_axle_z.get(t.id, at.z))
-	last_axle_z[t.id] = at.z
-	if at.z <= previous or at.z - previous > JOINT_SPACING or amount < 0.04 or not clips.has("rail_joint"):
+	var travelled := t.model.rail_distance
+	var previous := float(last_axle_distance.get(t.id, travelled))
+	last_axle_distance[t.id] = travelled
+	if travelled <= previous or travelled - previous > JOINT_SPACING or amount < 0.04 or not clips.has("rail_joint"):
 		return
 	# Two axles cross each joint. Sample rendered distance, including 2x play.
-	var front := floori(at.z / JOINT_SPACING)
-	var rear := floori((at.z - AXLE_SPACING) / JOINT_SPACING)
+	var front := floori(travelled / JOINT_SPACING)
+	var rear := floori((travelled - AXLE_SPACING) / JOINT_SPACING)
 	if front == floori(previous / JOINT_SPACING) and rear == floori((previous - AXLE_SPACING) / JOINT_SPACING):
 		return
 	var camera := t.model.get_viewport().get_camera_3d()
@@ -234,6 +235,8 @@ func _update_rolling(delta: float) -> void:
 		if not is_instance_valid(player) or not is_instance_valid(t.model) or not player.playing:
 			continue
 		var velocity := absf(t.travel_z(t.timer+0.05)-t.travel_z(t.timer))/0.05
+		if t.state in [TrainController.State.APPROACH,TrainController.State.THROUGH]:
+			velocity = absf(t.route_distance(t.timer+0.05)-t.route_distance(t.timer))/0.05
 		var amount := clampf(velocity/24.0,0,1)
 		_wheel_impacts(t, amount)
 		player.pitch_scale = lerpf(player.pitch_scale,0.74+amount*0.43,minf(1.0,delta*6))
@@ -289,7 +292,7 @@ func shutdown() -> void:
 	loops.clear()
 	rolling.clear()
 	moving_trains.clear()
-	last_axle_z.clear()
+	last_axle_distance.clear()
 	clips.clear()
 	ui_pool.clear()
 	pool.clear()

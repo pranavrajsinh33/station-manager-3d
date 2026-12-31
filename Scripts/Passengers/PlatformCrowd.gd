@@ -56,7 +56,7 @@ func update_people(rail: TimetableManager, fraction: float, quality: int) -> voi
 		for door in t.model.doors:
 			if count>=limit:
 				break
-			var z := door.position.z
+			var z := float(door.get_meta("berth_z",door.position.z))
 			if absf(z-last_z)<2.4 or absf(z)>float(rail.tracks[t.platform].length_m)*0.5-2:
 				continue
 			last_z = z

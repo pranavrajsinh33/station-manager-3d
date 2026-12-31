@@ -1,90 +1,98 @@
 shader_type spatial;
-render_mode diffuse_burley, specular_schlick_ggx;
-
+#include "res://Shaders/Field.gdshaderinc"
 uniform vec4 tint : source_color = vec4(1.0);
-uniform float roughness : hint_range(0,1) = 0.72;
-uniform float metal : hint_range(0,1) = 0.0;
+uniform float roughness = .72;
+uniform float metal = 0.0;
 uniform float wetness = 0.0;
-uniform float tile_m = 1.0;
-uniform float wear = 0.055;
-uniform bool use_maps = false;
-uniform bool is_slab = false;
-uniform bool is_ballast = false;
-uniform sampler2D base_map : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D normal_map : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D orm_map : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float glow = 0.0;
+uniform int finish = 0;
+uniform bool local_space=false;
+uniform bool vertex_paint=false;
+varying vec3 local_pos;
 varying vec3 metres;
-varying vec3 world_normal;
-
-void vertex() {
-	metres = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	world_normal = normalize(MODEL_NORMAL_MATRIX * NORMAL);
+varying vec3 wn;
+void vertex(){
+	local_pos=VERTEX;
+	metres=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;
+	wn=normalize(MODEL_NORMAL_MATRIX*NORMAL);
 }
-
-float hash21(vec2 p) {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
-}
-
-float value_noise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	float a = hash21(i);
-	float b = hash21(i + vec2(1.0, 0.0));
-	float c = hash21(i + vec2(0.0, 1.0));
-	float d = hash21(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-}
-
-void fragment() {
-	vec3 n = normalize(world_normal);
-	vec3 axis = abs(n);
-	vec2 world_uv = axis.y > 0.5 ? metres.xz : (axis.x > 0.5 ? metres.zy : metres.xy);
-	vec2 coord = world_uv / tile_m;
-	float grain = fract(52.982 * fract(dot(floor(coord * 90.0), vec2(0.0671, 0.00584))));
-	float detail = clamp(1.0 - length(VERTEX) / 58.0, 0.0, 1.0);
-
-	// Macro weathering breaks up tiling across long platforms and ballast corridors.
-	float macro = value_noise(world_uv * 0.09) * 0.65 + value_noise(world_uv * 0.27) * 0.35;
-	float weather = mix(0.88, 1.08, macro);
-
-	ALBEDO = tint.rgb * weather * (1.0 + wear * (grain - 0.5) * detail);
-	METALLIC = metal;
-	ROUGHNESS = clamp(roughness + wear * (grain - 0.5) * detail, 0.08, 1.0);
-
-	if (use_maps) {
-		vec3 orm = texture(orm_map, coord).rgb;
-		ALBEDO *= texture(base_map, coord).rgb;
-		// Stronger normal-map relief for crisp close and mid-range surface detail.
-		vec2 slope = texture(normal_map, coord).rg * 2.0 - 1.0;
-		vec3 u = axis.y > 0.5 || axis.x <= 0.5 ? vec3(1, 0, 0) : vec3(0, 0, 1);
-		vec3 v = axis.y > 0.5 ? vec3(0, 0, -1) : vec3(0, -1, 0);
-		vec3 bumped = normalize(n + (u * slope.x + v * slope.y) * (0.42 + 0.68 * detail));
-		NORMAL = normalize(mat3(VIEW_MATRIX) * bumped);
-		AO = mix(1.0, orm.r, 0.92);
-		ROUGHNESS = clamp(orm.g * mix(0.92, 1.08, macro), 0.14, 1.0);
-		METALLIC = orm.b;
+void fragment(){
+	vec3 n=normalize(wn);
+	vec2 p=abs(n.y)>.6?metres.xz:(abs(n.x)>.6?metres.zy:metres.xy);
+	if(local_space) p=local_pos.xy+local_pos.z*vec2(.61,.79);
+	float broad=layers(p*.76);
+	float detail=1.-smoothstep(.02,.25,length(fwidth(p)));
+	float grit=(field(p*36.)-.5)*detail;
+	float tone=.88+.21*broad+.085*grit;
+	float cavity=1.;
+	float relief=.05;
+	vec3 base=tint.rgb;
+	if(vertex_paint){
+		vec3 paint=max(COLOR.rgb,vec3(0.));
+		base*=OUTPUT_IS_SRGB?pow(paint,vec3(.45455)):paint;
 	}
-
-	// Subtle Indian station platform stone expansion joints and foot-traffic wear.
-	if (is_slab && axis.y > 0.5) {
-		vec2 seam = abs(fract(world_uv * 0.5) - 0.5);
-		float joint = smoothstep(0.475, 0.495, max(seam.x, seam.y));
-		ALBEDO *= mix(1.0, 0.80, joint * (0.4 + 0.6 * detail));
-		ROUGHNESS = mix(ROUGHNESS, 0.95, joint * 0.5);
+	float foot=1.-smoothstep(.04,1.65,metres.y);
+	if(finish==1 || finish==2){ // ribbed bark and sawn planks
+		vec2 uv=finish==1?p:p.yx;
+		float grain=layers(uv*vec2(26.,2.1)+broad*2.);
+		float groove=smoothstep(.53,.81,grain);
+		tone=.7+.42*broad+.32*grain-.28*groove;
+		if(finish==2){
+			float seam=abs(fract(uv.x*5.)-.5);
+			tone+=.08*sin(uv.x*160.+grain*13.)*detail;
+			cavity=1.-.31*smoothstep(.46,.5,seam)*detail;
+		}
+		relief=.16;
+	}else if(finish==3){ // fired clay
+		vec2 tile=p*vec2(4.,3.);
+		tile.x+=.5*mod(floor(tile.y),2.);
+		vec2 f=fract(tile);
+		tone*=.88+.18*seed2(floor(tile))+.09*sin(6.283*f.x);
+		cavity=.73+.27*smoothstep(.0,.15,f.y);
+		relief=.24;
+	}else if(finish==4 || finish==5){ // masonry and plaster
+		cavity=1.-foot*(.36+.24*broad);
+		base=mix(base,vec3(.25,.32,.12),foot*smoothstep(.52,.79,broad+grit*.18)*.74);
+		tone+=grit*.19;
+		if(finish==5){
+			vec2 b=p*vec2(3.,8.);
+			b.x+=floor(b.y)*.5;
+			vec2 f=abs(fract(b)-.5);
+			tone+=.14*(seed2(floor(b))-.5);
+			cavity*=1.-.23*smoothstep(.42,.49,max(f.x,f.y))*detail;
+		}
+		relief=.13;
+	}else if(finish==6 || finish==7){ // ballast and riverbank
+		float crags=abs(2.*layers(p*6.)-1.);
+		tone=.73+.34*broad+.4*crags+grit*.33;
+		if(finish==7){
+			float moss=smoothstep(.39,.66,broad+.19*crags);
+			base=mix(vec3(.39,.27,.16),vec3(.28,.4,.15),moss);
+		}
+		relief=.33;
+	}else if(finish==8){ // mountain rock, moss at sheltered elevations
+		float ledge=layers(vec2(metres.x+metres.z,metres.y*3.)*.12);
+		base=mix(vec3(.33,.27,.24),vec3(.28,.36,.19),smoothstep(.55,.95,n.y)*smoothstep(.2,.64,ledge));
+		tone=.67+.31*ledge+.31*broad;
+		cavity=.62+.38*smoothstep(.0,.85,n.y);
+	}else if(finish==9){
+		cavity=.38+.22*broad;
+	}else if(finish==10){
+		tone=.91+.13*broad+.09*field(p*vec2(5.,128.))*detail;
 	}
-
-	// Oil darkening & rust tinting along active track ballast beds.
-	if (is_ballast && axis.y > 0.5) {
-		float oil = value_noise(world_uv * vec2(0.45, 0.12));
-		ALBEDO *= mix(0.76, 1.02, oil);
+	float wet=wetness*smoothstep(.17,.73,broad);
+	float h=tone*cavity;
+	vec3 dx=dFdx(VERTEX),dy=dFdy(VERTEX);
+	vec3 grad=dFdx(h)*cross(dy,NORMAL)+dFdy(h)*cross(NORMAL,dx);
+	NORMAL=normalize(NORMAL-grad*relief*detail/max(.0001,length(cross(dx,dy))));
+	ALBEDO=base*tone*mix(.5,1.,cavity)*(1.-.32*wet);
+	AO=cavity;
+	ROUGHNESS=clamp(roughness+.13*(broad-.5)-.52*wet,.09,1.);
+	METALLIC=metal;
+	EMISSION=base*glow*tone;
+	if(finish==8){
+		float haze=smoothstep(130.,465.,length(VERTEX));
+		ALBEDO*=1.-haze*.5;
+		EMISSION+=vec3(.19,.23,.31)*haze;
 	}
-
-	float lane = abs(mod(metres.x, 28.0) - 14.0);
-	bool roof = abs(metres.x) < 56.0 && abs(metres.z) < 34.0 && abs(lane - 9.1) < 4.1;
-	float wet = roof ? 0.0 : wetness * max(n.y, 0.0);
-	ALBEDO *= 1.0 - 0.34 * wet;
-	ROUGHNESS = mix(ROUGHNESS, 0.16, wet);
 }

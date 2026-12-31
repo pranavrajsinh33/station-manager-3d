@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
+#include "res://Shaders/Field.gdshaderinc"
 varying vec2 metres;
 void vertex() {
 	metres = (MODEL_MATRIX * vec4(VERTEX,1.0)).xz;
@@ -14,7 +15,7 @@ void fragment() {
 	vec2 slope = local/max(r,0.001)*edge*visibility*0.62;
 	float joint = 1.0-smoothstep(0.002,0.006,abs(mod(metres.y+0.15,0.3)-0.15));
 	float wear = 1.0-visibility*(0.17*joint+0.12*edge);
-	ALBEDO = vec3(0.97,0.64,0.055)*wear;
+	ALBEDO = vec3(0.97,0.64,0.055)*wear*(.92+.13*layers(metres*3.));
 	ROUGHNESS = 0.72-0.18*visibility*(1.0-smoothstep(0.12,0.2,r));
 	NORMAL = normalize(NORMAL+mat3(VIEW_MATRIX)*vec3(slope.x,0.0,slope.y));
 }

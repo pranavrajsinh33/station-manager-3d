@@ -27,15 +27,19 @@ func _draw() -> void:
 	var outer_text := "OUTER"
 	var color := TSWTheme.AMBER
 	if train:
+		if train.approach_lane:
+			outer_text = "OUTER %d" % train.approach_lane
 		if train.platform:
 			lane += " P%d" % train.platform
 		elif train.required:
 			lane = "REQ P%d" % train.required
 		match train.state:
 			TrainController.State.APPROACH:
-				position_ratio = 0.5 * train.progress_ratio()
+				position_ratio = 0.5 * clampf(1.0-train.route_distance(train.timer)/minf(-1.0,train.start_distance),0.0,1.0)
 			TrainController.State.THROUGH:
-				position_ratio = clampf((train.travel_z(train.timer) + 180.0) / 360.0, 0.0, 1.0)
+				var distance := train.route_distance(train.timer)
+				var span := -train.start_distance if distance<0.0 else TrainController.EXIT_CLEAR_Z
+				position_ratio = clampf(0.5+0.5*distance/maxf(span,1.0),0.0,1.0)
 			TrainController.State.DEPART:
 				position_ratio = 0.5 + 0.5 * minf(1.0, train.travel_z(train.timer) / TrainController.EXIT_CLEAR_Z)
 			TrainController.State.OUTER:

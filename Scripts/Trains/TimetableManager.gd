@@ -163,6 +163,9 @@ func _space_services(day: int, legacy_cursor: int, resume_time: float) -> void:
 
 
 func begin() -> void:
+	for old in active:
+		old.release()
+	active.clear()
 	apply_level(1)
 	elapsed = 0.0
 	cursor = 0
@@ -308,8 +311,8 @@ func quick_route(t: TrainController) -> int:
 func has_conflict(t: TrainController) -> bool:
 	if not t or t.scored:
 		return false
-	if t.required != 0 and t.platform == 0:
-		return not available(t, t.required)
+	if t.approach_lane == 0:
+		return true
 	if t.platform == 0:
 		for id in tracks:
 			if available(t, id):
@@ -321,13 +324,8 @@ func conflict_reason(t: TrainController) -> String:
 	if not t or t.scored:
 		return ""
 	var route_type := "express" if t.kind in ["charter", "sleeper", "rajdhani", "shatabdi"] else t.kind
-	if t.required != 0 and t.platform == 0:
-		var occ := occupant(t.required)
-		if occ:
-			return "P%d occupied by %s" % [t.required, occ.id]
-		if not tracks.has(t.required) or route_type not in tracks[t.required].accepts:
-			return "P%d incompatible with %s" % [t.required, t.spec.name]
-		return ""
+	if t.approach_lane == 0:
+		return "Waiting for an outer track"
 	if t.platform == 0:
 		var has_type := false
 		var has_fit := false
@@ -430,13 +428,31 @@ func get_upcoming(limit := 6) -> Array[Dictionary]:
 		})
 	return out
 
+# The outer signals have their own occupancy, independent of the eight
+# platform reservations. Queue off-scene only when all approaches are held.
+func stage_arrivals() -> void:
+	var used := 0
+	for t in active:
+		if t.holds_outer():
+			used |= 1 << (t.approach_lane-1)
+	for t in active:
+		if t.state != S.OUTER or t.model:
+			continue
+		for offset in RailLayout.COUNT:
+			var lane := 1+posmod(t.uid+offset,RailLayout.COUNT)
+			var bit := 1 << (lane-1)
+			if (used & bit) == 0:
+				t.arrive_on(lane,world)
+				used |= bit
+				break
+
 func assign(t: TrainController, id: int) -> void:
 	if t not in active or not available(t, id):
 		return
 	if t.platform!=0 and t.platform!=id:
 		game.audio.cue("change")
-	t.route(id,world)
-	notice.emit("%s • P%d reserved • %s" % [t.id,id,"Clear exit first" if t.required else "Clear entry when ready"])
+	t.reserve(id)
+	notice.emit("%s • %s reserved • %s" % [t.id,t.inbound_label(),"Clear exit first" if t.required else "Clear entry when ready"])
 	_refresh()
 
 func _log(message: String) -> void:
@@ -474,7 +490,7 @@ func set_signal(t: TrainController, outbound: bool) -> void:
 		t.signal_entry()
 		game.audio.train_sound(t)
 		game.audio.cue(_horn_key(t), Vector3(t.model.position.x, 3, -45))
-		notice.emit("P%d entry green • %s approaching" % [t.platform,t.id])
+		notice.emit("%s • %s • Entry green" % [t.id,t.inbound_label()])
 	if before!=t.state:
 		train_state_changed.emit(t,before,t.state)
 	_refresh()
@@ -499,13 +515,14 @@ func step(dt: float) -> void:
 		uid_counter += 1
 		var incoming := TrainController.new(row, fleet_dict, uid_counter, slack_delta, _wave_for_time(float(row[0])))
 		active.append(incoming)
+		stage_arrivals()
 		if incoming.priority == 3 and _express_cue_cooldown <= 0.0:
 			game.audio.cue("express")
 			_express_cue_cooldown = 2.0
 		cursor += 1
 		dirty = true
 		train_arrived.emit(incoming)
-		notice.emit("%s   %s → %s" % [incoming.id, incoming.spec.name, incoming.destination])
+		notice.emit("%s • %s • %s" % [incoming.id,incoming.inbound_label(),incoming.destination])
 		if incoming.required != 0 and occupant(incoming.required) != null:
 			conflict_alert.emit("%s blocked: keep P%d clear!" % [incoming.id, incoming.required])
 
@@ -559,10 +576,30 @@ func step(dt: float) -> void:
 		_refresh()
 
 func _refresh() -> void:
+	stage_arrivals()
+	# The entry lamp belongs to the physical approach, the exit lamp to
+	# the reserved berth. Keep crossing routes red until the tail clears.
 	for id in tracks:
 		var t := occupant(id)
-		signals[id][0].set_green(t!=null and t.entry_green)
+		var green := false
+		for other in active:
+			if other.approach_lane==id and other.entry_green and other.occupies_junction():
+				green = true
+				break
+		signals[id][0].set_green(green)
 		signals[id][1].set_green(t!=null and t.green)
+	for waiting in active:
+		waiting.crossing_train = ""
+		if waiting.state != S.OUTER or waiting.platform == 0:
+			continue
+		var low := mini(waiting.approach_lane,waiting.platform)
+		var high := maxi(waiting.approach_lane,waiting.platform)
+		for other in active:
+			if not other.occupies_junction():
+				continue
+			if low<=maxi(other.approach_lane,other.platform) and high>=mini(other.approach_lane,other.platform):
+				waiting.crossing_train = other.id
+				break
 	changed.emit()
 
 func _score(t: TrainController, served: bool) -> void:

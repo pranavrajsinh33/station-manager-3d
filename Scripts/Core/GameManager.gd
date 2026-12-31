@@ -11,7 +11,7 @@ var rail := TimetableManager.new()
 var speed := 0
 var audio := StationAudio.new()
 var career := CareerSave.new()
-var settings := {"Master":0.85,"Music":0.5,"SFX":0.85,"Ambience":0.55,"quality":1,"shadows":true,"battery":false,"rain":false,"haptics":true,"dispatch_guide":true}
+var settings := {"exposure":0.58,"Master":0.85,"Music":0.5,"SFX":0.85,"Ambience":0.55,"quality":1,"shadows":true,"battery":false,"rain":false,"haptics":true,"dispatch_guide":true}
 var last_report := {}
 var started := false
 var checkpoint_time := 0.0
@@ -64,6 +64,7 @@ func _ready() -> void:
 			bridge.install(runtime.getActivity())
 
 func apply_graphics() -> void:
+	$Graphics.film.set_shader_parameter("exposure",float(settings.exposure))
 	$Graphics.shadows = settings.shadows
 	$Graphics.battery = settings.battery
 	$Graphics.apply(int(settings.quality))

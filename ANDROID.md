@@ -9,15 +9,9 @@
 
 ## Material workflow
 
-Seven [Poly Haven texture sets](Textures/CREDITS.md) ship as 1K JPEG maps. The shader accepts PNG overrides in the same folders and falls back to tinted surfaces when a set is incomplete. Set normal and ORM imports to linear data and use mipmaps for all three maps.
+Station surfaces use metre-scale procedural fields in Shaders/Field.gdshaderinc and Shaders/StationSurface.gdshader. SurfaceLibrary assigns the finish and tint to both the original batches and their lightmapped replacements. The old texture folders are retained as source assets. Imported skins with authored textures retain those textures.
 
-| File | Import |
-| --- | --- |
-| base.jpg | Albedo in sRGB |
-| normal.jpg | Tangent-space normal, OpenGL Y orientation |
-| orm.jpg | Linear occlusion in red, roughness in green, metallic in blue |
-
-Use repeating UVs with mipmaps. World-space projection repeats over one metre or two metres on paving. Use 512–1024 px for props and 1024–2048 px for large surfaces. Choose VRAM Compressed and ETC2 for baseline hardware. Use ASTC only on compatible hardware. Avoid duplicating textures for every station.
+The sky supplies ambient and reflected light. The shaft pass reconstructs world positions from viewport depth and estimates transmission through the station roofs and bridge. Low, Medium and High use 4, 8 and 12 samples. Low and Battery Saver disable the screen-space bloom. Film grading runs on the station viewport before the HUD.
 
 ## Android packaging
 

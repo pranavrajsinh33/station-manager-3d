@@ -1,21 +1,6 @@
 [gd_scene format=4]
 
 [ext_resource type="Shader" path="res://Shaders/StationSurface.gdshader" id="1_dp0jd"]
-[ext_resource type="Texture2D" path="res://Textures/slab/base.jpg" id="2_7q41y"]
-[ext_resource type="Texture2D" path="res://Textures/slab/normal.jpg" id="3_5acjh"]
-[ext_resource type="Texture2D" path="res://Textures/slab/orm.jpg" id="4_tjb3j"]
-[ext_resource type="Texture2D" path="res://Textures/track/base.jpg" id="5_6rwnx"]
-[ext_resource type="Texture2D" path="res://Textures/track/normal.jpg" id="6_rv1b1"]
-[ext_resource type="Texture2D" path="res://Textures/track/orm.jpg" id="7_px85u"]
-[ext_resource type="Texture2D" path="res://Textures/sleeper/base.jpg" id="8_g8q12"]
-[ext_resource type="Texture2D" path="res://Textures/sleeper/normal.jpg" id="9_6laqd"]
-[ext_resource type="Texture2D" path="res://Textures/sleeper/orm.jpg" id="10_rxlcb"]
-[ext_resource type="Texture2D" path="res://Textures/steel/base.jpg" id="11_liksa"]
-[ext_resource type="Texture2D" path="res://Textures/steel/normal.jpg" id="12_3en40"]
-[ext_resource type="Texture2D" path="res://Textures/steel/orm.jpg" id="13_j50ag"]
-[ext_resource type="Texture2D" path="res://Textures/wood/base.jpg" id="14_wdi6t"]
-[ext_resource type="Texture2D" path="res://Textures/wood/normal.jpg" id="15_4u74p"]
-[ext_resource type="Texture2D" path="res://Textures/wood/orm.jpg" id="16_1ms3y"]
 [ext_resource type="LightmapGIData" path="res://Materials/Baked/ADI_Bake.lmbake" id="17_7q41y"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_wscke"]
@@ -25,12 +10,6 @@ shader_parameter/tint = Color(0.9411765, 0.92156863, 0.8784314, 1)
 shader_parameter/roughness = 0.7
 shader_parameter/metal = 0.0
 shader_parameter/wetness = 0.0
-shader_parameter/tile_m = 2.4
-shader_parameter/wear = 0.065
-shader_parameter/use_maps = true
-shader_parameter/base_map = ExtResource("2_7q41y")
-shader_parameter/normal_map = ExtResource("3_5acjh")
-shader_parameter/orm_map = ExtResource("4_tjb3j")
 
 [sub_resource type="ArrayMesh" id="ArrayMesh_niyth"]
 lightmap_size_hint = Vector2i(1536, 1061)
@@ -54,12 +33,6 @@ shader_parameter/tint = Color(0.5764706, 0.5372549, 0.5254902, 1)
 shader_parameter/roughness = 0.7
 shader_parameter/metal = 0.0
 shader_parameter/wetness = 0.0
-shader_parameter/tile_m = 1.4
-shader_parameter/wear = 0.16
-shader_parameter/use_maps = true
-shader_parameter/base_map = ExtResource("5_6rwnx")
-shader_parameter/normal_map = ExtResource("6_rv1b1")
-shader_parameter/orm_map = ExtResource("7_px85u")
 
 [sub_resource type="ArrayMesh" id="ArrayMesh_cng04"]
 lightmap_size_hint = Vector2i(1536, 352)
@@ -83,12 +56,6 @@ shader_parameter/tint = Color(0.6784314, 0.58431375, 0.5254902, 1)
 shader_parameter/roughness = 0.7
 shader_parameter/metal = 0.0
 shader_parameter/wetness = 0.0
-shader_parameter/tile_m = 1.6
-shader_parameter/wear = 0.065
-shader_parameter/use_maps = true
-shader_parameter/base_map = ExtResource("8_g8q12")
-shader_parameter/normal_map = ExtResource("9_6laqd")
-shader_parameter/orm_map = ExtResource("10_rxlcb")
 
 [sub_resource type="ArrayMesh" id="ArrayMesh_ne0w6"]
 lightmap_size_hint = Vector2i(1536, 1056)
@@ -112,12 +79,6 @@ shader_parameter/tint = Color(0.9019608, 0.92941177, 0.94509804, 1)
 shader_parameter/roughness = 0.32
 shader_parameter/metal = 0.72
 shader_parameter/wetness = 0.0
-shader_parameter/tile_m = 1.2
-shader_parameter/wear = 0.065
-shader_parameter/use_maps = true
-shader_parameter/base_map = ExtResource("11_liksa")
-shader_parameter/normal_map = ExtResource("12_3en40")
-shader_parameter/orm_map = ExtResource("13_j50ag")
 
 [sub_resource type="ArrayMesh" id="ArrayMesh_utd57"]
 lightmap_size_hint = Vector2i(1536, 660)
@@ -161,12 +122,6 @@ shader_parameter/tint = Color(0.89411765, 0.7372549, 0.5686275, 1)
 shader_parameter/roughness = 0.7
 shader_parameter/metal = 0.0
 shader_parameter/wetness = 0.0
-shader_parameter/tile_m = 1.8
-shader_parameter/wear = 0.065
-shader_parameter/use_maps = true
-shader_parameter/base_map = ExtResource("14_wdi6t")
-shader_parameter/normal_map = ExtResource("15_4u74p")
-shader_parameter/orm_map = ExtResource("16_1ms3y")
 
 [sub_resource type="ArrayMesh" id="ArrayMesh_a21vm"]
 lightmap_size_hint = Vector2i(1536, 66)

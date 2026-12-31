@@ -9,6 +9,35 @@ var batches := {}
 var materials := {}
 var location: Dictionary
 var atmosphere := Environment.new()
+var sky_material := ShaderMaterial.new()
+var scattering := ShaderMaterial.new()
+var shafts := MeshInstance3D.new()
+var lamp_shader: ShaderMaterial
+var sky_tick := -1
+
+func _sky() -> void:
+	sky_material.shader = preload("res://Shaders/Evening.gdshader")
+	var sky := Sky.new()
+	sky.sky_material = sky_material
+	sky.radiance_size = Sky.RADIANCE_SIZE_128
+	sky.process_mode = Sky.PROCESS_MODE_REALTIME
+	atmosphere.sky = sky
+	atmosphere.background_mode = Environment.BG_SKY
+	atmosphere.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	atmosphere.ambient_light_sky_contribution = 1.0
+	atmosphere.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	atmosphere.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	$View.environment = atmosphere
+	var screen := QuadMesh.new()
+	screen.size = Vector2(2,2)
+	scattering.shader = preload("res://Shaders/Shafts.gdshader")
+	scattering.render_priority = 95
+	screen.material = scattering
+	shafts.mesh = screen
+	shafts.extra_cull_margin = 1024.0
+	shafts.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	$View.add_child(shafts)
+
 
 func _material(key: String, hex: String, metal := 0.0, roughness := 0.7) -> void:
 	var surface := StandardMaterial3D.new()
@@ -28,66 +57,49 @@ func _yaw_part(key: String, center: Vector3, size: Vector3, yaw: float) -> void:
 	var basis := Basis(Vector3.UP, yaw) * Basis.from_scale(size)
 	batches[key].append(Transform3D(basis, center))
 
-func _scurve_crossover(x1: float, x2: float, z1: float, z2: float, segments := 16) -> void:
-	# Authentic tangential S-curve turnout connecting two parallel running lines
-	# using Indian Railways Broad Gauge (1.68 m) rail spacing.
-	var prev_x := x1
-	var prev_z := z1
-	for i in range(1, segments + 1):
-		var t := float(i) / float(segments)
-		var sx := lerpf(x1, x2, smoothstep(0.0, 1.0, t))
-		var sz := lerpf(z1, z2, t)
-		var dx := sx - prev_x
-		var dz := sz - prev_z
-		var seg_len := sqrt(dx * dx + dz * dz)
-		var yaw := atan2(dx, dz)
-		var mid_x := (prev_x + sx) * 0.5
-		var mid_z := (prev_z + sz) * 0.5
-		var right := Vector3(cos(yaw), 0.0, -sin(yaw))
-		# Ballast bed only where the turnout pulls away from straight track to avoid Z-fighting.
-		var away := minf(absf(mid_x - x1), absf(mid_x - x2))
-		if away > 1.2:
-			_yaw_part("jct_track", Vector3(mid_x, 0.065, mid_z), Vector3(3.15, 0.16, seg_len + 0.35), yaw)
-			_yaw_part("jct_sleeper", Vector3(mid_x, 0.23, mid_z), Vector3(2.45, 0.13, 0.24), yaw)
-		# Continuous steel rails (1676 mm broad gauge) joined seamlessly end-to-end.
-		for offset in [-0.84, 0.84]:
-			_yaw_part("jct_steel", Vector3(mid_x, 0.395, mid_z) + right * offset, Vector3(0.075, 0.155, seg_len + 0.14), yaw)
-		prev_x = sx
-		prev_z = sz
-
-func _point_machine(x: float, z: float, side_dir: float) -> void:
-	# Low-profile railway point motor & small yellow indicator flag beside turnout toe.
-	_yaw_part("jct_frame", Vector3(x + side_dir * 1.9, 0.24, z), Vector3(0.65, 0.34, 0.95), 0.0)
-	_yaw_part("jct_warning", Vector3(x + side_dir * 1.9, 0.58, z), Vector3(0.22, 0.38, 0.22), 0.0)
-
 func _build_throat_crossovers() -> void:
-	# Real-world inspired Indian Railways station throat:
-	# - Smooth tangential S-curve scissors crossovers within each track pair
-	#   (P1<->P2, P3<->P4, P5<->P6, P7<->P8).
-	# - Smooth staggered inter-pair crossovers (P2<->P3, P4<->P5, P6<->P7)
-	#   so trains smoothly separate on arrival and merge back on departure.
-	for sign_z in [-1.0, 1.0]:
-		var pair_near: float = sign_z * 108.0
-		var pair_far: float = sign_z * 146.0
-		var gap_near: float = sign_z * 124.0
-		var gap_far: float = sign_z * 180.0
-		for lane in range(1, RailLayout.COUNT):
-			var xa := RailLayout.rail(lane)
-			var xb := RailLayout.rail(lane + 1)
-			if lane % 2 == 1:
-				# Paired scissors crossover (smooth 16-segment S-curves + central frog plate).
-				_scurve_crossover(xa, xb, pair_far, pair_near, 14)
-				_scurve_crossover(xb, xa, pair_far, pair_near, 14)
-				var mid_z := (pair_far + pair_near) * 0.5
-				_yaw_part("jct_steel", Vector3((xa + xb) * 0.5, 0.32, mid_z), Vector3(1.1, 0.09, 1.6), 0.0)
-				_point_machine(xa, pair_far, -1.0)
-				_point_machine(xb, pair_near, 1.0)
-			else:
-				# Inter-pair ladder crossover (smooth 22-segment S-curves across the island gap).
-				_scurve_crossover(xa, xb, gap_far, gap_near, 22)
-				_scurve_crossover(xb, xa, gap_far, gap_near, 22)
-				_point_machine(xa, gap_far, -1.0)
-				_point_machine(xb, gap_near, 1.0)
+	# Shared segments are drawn once even if several routes use them.
+	var drawn := {}
+	var switches := {}
+	for origin in range(1,RailLayout.COUNT+1):
+		var source := RailLayout.rail(origin)
+		for destination in range(1,RailLayout.COUNT+1):
+			if destination == origin:
+				continue
+			var target := RailLayout.rail(destination)
+			var last := Vector3(source,0,RailLayout.NORTH)
+			for z in range(RailLayout.NORTH+1,RailLayout.SOUTH+1):
+				var point := Vector3(RailLayout.crossover_x(source,target,z),0,z)
+				var delta := point-last
+				var mid := (point+last)*0.5
+				var segment := Vector3i(roundi(last.x*1000),roundi(point.x*1000),z)
+				last = point
+				if absf(delta.x)<0.0001 or drawn.has(segment):
+					continue
+				drawn[segment] = true
+				var yaw := atan2(delta.x,delta.z)
+				var right := Vector3(cos(yaw),0,-sin(yaw))
+				var span := delta.length()
+				for side in [-1,1]:
+					_yaw_part("jct_steel",mid+right*(side*0.84)+Vector3.UP*0.391,Vector3(0.065,0.16,span+0.035),yaw)
+				var gap := INF
+				for lane in range(1,RailLayout.COUNT+1):
+					gap = minf(gap,absf(mid.x-RailLayout.rail(lane)))
+				if gap>1.1:
+					_yaw_part("jct_track",mid+Vector3.UP*0.075,Vector3(4.1,0.2,span+0.16),yaw)
+					for shift in [-0.25,0.25]:
+						_yaw_part("jct_sleeper",mid+delta*shift+Vector3.UP*0.238,Vector3(2.55,0.15,0.24),yaw)
+				if absf(mid.x-source)<0.08:
+					var motor := Vector2i(origin,signi(destination-origin))
+					if not switches.has(motor):
+						switches[motor] = true
+						_part("jct_frame",Vector3(source-motor.y*1.95,0.24,z),Vector3(0.56,0.32,0.95))
+						_part("jct_warning",Vector3(source-motor.y*1.95,0.48,z),Vector3(0.23,0.16,0.31))
+	# A clear span over the ladder keeps columns out of every route.
+	for z in range(-325,-90,32):
+		for side in [-1,1]:
+			_part("jct_frame",Vector3(side*50,3.65,z),Vector3(0.25,7.3,0.25))
+		_part("jct_steel",Vector3(0,7.35,z),Vector3(100,0.26,0.25))
 
 func construct(data: Dictionary, preparing_bake := false) -> void:
 	location = data
@@ -117,17 +129,14 @@ func construct(data: Dictionary, preparing_bake := false) -> void:
 	_material("jct_cream", "dcb473")
 	materials.lamp.emission_enabled = true
 	materials.lamp.emission = Color("ffedca")
-	atmosphere.background_mode = Environment.BG_COLOR
-	atmosphere.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	atmosphere.fog_enabled = false
-	$View.environment = atmosphere
-	_part("paving", Vector3(0,-0.2,0), Vector3(650,0.35,650))
+	_sky()
+	_part("paving", Vector3(0,-0.2,0), Vector3(650,0.35,780))
 	for platform in data.platforms:
 		_platform(int(platform.id), int(platform.side), int(platform.length_m))
 	_build_throat_crossovers()
 	for pair in range(1,RailLayout.COUNT+1,2):
 		var base := RailLayout.origin(pair)
-		for z in range(-150,151,30):
+		for z in range(-90,151,30):
 			for side in [-1,1]:
 				_part("frame", Vector3(base+4.22*side,3.65,z), Vector3(0.16,7.3,0.16))
 			_part("steel", Vector3(base,7.2,z), Vector3(9,0.18,0.15))
@@ -140,6 +149,8 @@ func construct(data: Dictionary, preparing_bake := false) -> void:
 			continue
 		var cube := BoxMesh.new()
 		cube.material = preload("res://Scripts/Station/SurfaceLibrary.gd").surface(key,materials[key])
+		if key == "lamp":
+			lamp_shader = cube.material as ShaderMaterial
 		var mesh := MultiMesh.new()
 		mesh.transform_format = MultiMesh.TRANSFORM_3D
 		mesh.mesh = cube
@@ -172,8 +183,15 @@ func _install_lighting(code: String) -> void:
 			add_child(kit)
 			if kit.has_node("StaticReplacement"):
 				for key in kit.get_meta("replaces",[]):
+					# The previous baked frame includes masts through the new switches.
+					if path==generated and key=="frame":
+						kit.get_node("StaticReplacement/frame").hide()
+						continue
 					var original := get_node_or_null("Static_"+str(key))
 					if original:
+						var baked := kit.get_node_or_null("StaticReplacement/"+str(key)) as MeshInstance3D
+						if baked and path==generated:
+							baked.material_override = original.multimesh.mesh.surface_get_material(0)
 						original.hide()
 			if kit.find_children("*","ReflectionProbe",true,false).size()>0:
 				return
@@ -199,12 +217,16 @@ func _platform(id: int, side: int, length_m: int) -> void:
 		_part("steel", Vector3(rail+offset,0.39,0), Vector3(0.065,0.16,370))
 	_part("frame", Vector3(rail,6.3,0), Vector3(0.029,0.029,370))
 	# Unbaked tunnel extensions so tracks continue seamlessly inside both portals.
-	for end_sign in [-1.0, 1.0]:
-		var ext_z: float = end_sign * 218.0
-		_part("jct_track", Vector3(rail, 0.08, ext_z), Vector3(4.5, 0.2, 74.0))
-		for offset in [-0.84, 0.84]:
-			_part("jct_steel", Vector3(rail + offset, 0.39, ext_z), Vector3(0.065, 0.16, 74.0))
-		_part("jct_frame", Vector3(rail, 6.3, ext_z), Vector3(0.029, 0.029, 74.0))
+	for end_sign in [-1,1]:
+		var reach := 535.0 if end_sign<0 else 385.0
+		var ext_z: float = end_sign*(185.0+reach)*0.5
+		var span := reach-185.0
+		_part("jct_track", Vector3(rail,0.08,ext_z), Vector3(4.5,0.2,span))
+		for offset in [-0.84,0.84]:
+			_part("jct_steel",Vector3(rail+offset,0.39,ext_z),Vector3(0.065,0.16,span))
+		_part("jct_frame",Vector3(rail,6.3,ext_z),Vector3(0.029,0.029,span))
+		for i in range(301,590 if end_sign<0 else 330):
+			_part("jct_sleeper",Vector3(rail,0.24,end_sign*i*0.6),Vector3(2.55,0.15,0.24))
 	_part("paving", Vector3(center,0.62,0), Vector3(9.4,1.24,length_m))
 	var half := length_m >> 1
 	for z in range(-half,half,2):
@@ -279,26 +301,35 @@ func update_boards(rail: TimetableManager) -> void:
 
 func set_rain(enabled: bool, quality: int) -> void:
 	rain.configure(enabled,quality)
+	scattering.set_shader_parameter("samples", [4,8,12][quality])
 	for key in ["slab","asphalt","paving","track"]:
 		var group := get_node_or_null("Static_"+key) as MultiMeshInstance3D
 		if group:
 			var mat := group.multimesh.mesh.surface_get_material(0) as ShaderMaterial
 			if mat:
 				mat.set_shader_parameter("wetness",0.62 if enabled else 0.0)
-		var baked := get_node_or_null("AhmedabadLighting/StaticReplacement/"+key) as MeshInstance3D
-		if baked and baked.mesh:
-			var baked_mat := baked.mesh.surface_get_material(0) as ShaderMaterial
-			if baked_mat:
-				baked_mat.set_shader_parameter("wetness",0.62 if enabled else 0.0)
 
 func illuminate(minute: int) -> void:
-	var phase := (minute - 360) * PI / 840.0
-	var daylight := clampf(sin(phase)*1.55,0,1)
-	var twilight := clampf(1.0 - absf(sin(phase))*3,0,1)
-	$Sun.rotation = Vector3(-maxf(0.12,sin(phase)*1.15),phase-1.7,0)
-	$Sun.light_color = Color("ff9d52").lerp(Color("fff1d8"), daylight)
-	$Sun.light_energy = 0.18 + daylight * 0.81
-	materials.lamp.emission_energy_multiplier = 2.4 - daylight * 2
-	atmosphere.background_color = Color("102454").lerp(Color("2384d3"),daylight).lerp(Color("ff7944"),twilight*0.65)
-	atmosphere.ambient_light_color = Color("7298ed").lerp(Color("afd1ff"), daylight)
-	atmosphere.ambient_light_energy = 0.53 + daylight*0.05
+	# Keep a long golden hour on both sides of the shift.
+	var phase := (minute-255)*PI/935.0
+	var elevation := sin(phase)
+	var daylight := smoothstep(0.04,0.72,elevation)
+	var sunlight := smoothstep(-0.085,0.12,elevation)
+	var angle := maxf(0.035,elevation*0.86)
+	$Sun.rotation = Vector3(-angle,PI/2-phase,0)
+	var direction: Vector3 = $Sun.basis.z
+	$Sun.light_color = Color("ff9851").lerp(Color("fff0d9"),daylight)
+	$Sun.light_energy = sunlight*(0.79+daylight*0.16)
+	if lamp_shader:
+		lamp_shader.set_shader_parameter("glow",2.4-daylight*2.0)
+	atmosphere.ambient_light_energy = lerpf(1.23,0.62,daylight)
+	shafts.visible = sunlight>0.01
+	scattering.set_shader_parameter("sun_dir",direction)
+	scattering.set_shader_parameter("intensity",sunlight*(0.67-daylight*0.47))
+	var tick := floori(minute/3.0)
+	if tick != sky_tick:
+		sky_tick = tick
+		sky_material.set_shader_parameter("sun_dir",direction)
+		sky_material.set_shader_parameter("day",daylight)
+		sky_material.set_shader_parameter("sunlight",sunlight)
+		sky_material.set_shader_parameter("drift",minute*0.0008)

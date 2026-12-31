@@ -13,16 +13,20 @@ var sun: DirectionalLight3D
 var pixels: Vector2i
 var frames := 0
 var elapsed := 0.0
+var film := ShaderMaterial.new()
 var battery := false
 var shadows := true
 
 func configure(target: SubViewport, light: DirectionalLight3D) -> void:
 	world = target
+	film.shader = preload("res://Shaders/Film.gdshader")
+	get_parent().get_node("Image").material = film
 	sun = light
 	apply(quality)
 
 func apply(index: int) -> void:
 	quality = clampi(index, 0, 2)
+	film.set_shader_parameter("bloom",0.0 if battery else [0.0,0.035,0.055][quality])
 	var max_r := _max_resolution()
 	resolution = clampf(float(START_RES[quality]), float(MIN_RES[quality]), max_r)
 	Engine.max_fps = 30 if battery or quality == 0 else 60

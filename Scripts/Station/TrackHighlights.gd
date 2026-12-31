@@ -4,7 +4,7 @@ extends Node3D
 # translucent meshes (safe and fast on GL Compatibility / mobile).
 const S := TrainController.State
 const STRIP_Y := 0.43
-const STRIP_LEN := 380.0
+const STRIP_END := 190.0
 const STRIP_WIDTH := 1.45
 
 var _strips := {}
@@ -17,8 +17,6 @@ var _active_lanes: Array[int] = []
 func setup(platforms: Array) -> void:
 	for p in platforms:
 		var id := int(p.id)
-		var rail_x := RailLayout.rail(id)
-
 		var mat := StandardMaterial3D.new()
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -26,13 +24,8 @@ func setup(platforms: Array) -> void:
 		mat.no_depth_test = false
 		mat.albedo_color = Color(0.0, 0.659, 0.91, 0.0)
 
-		var mesh := BoxMesh.new()
-		mesh.size = Vector3(STRIP_WIDTH, 0.04, STRIP_LEN)
-		mesh.material = mat
-
 		var strip := MeshInstance3D.new()
-		strip.mesh = mesh
-		strip.position = Vector3(rail_x, STRIP_Y, 0.0)
+		strip.material_override = mat
 		strip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		strip.visible = false
 		add_child(strip)
@@ -48,12 +41,46 @@ func setup(platforms: Array) -> void:
 		beacon.pixel_size = 0.022
 		beacon.outline_size = 10
 		beacon.outline_modulate = Color("080b0fe6")
-		beacon.position = Vector3(rail_x, 7.6, 0.0)
+		beacon.position = Vector3(RailLayout.rail(id), 7.6, 0.0)
 		beacon.visible = false
 		add_child(beacon)
 
 		_beacons[id] = beacon
 		_beacon_states[id] = {"color": TSWTheme.CYAN, "base_alpha": 0.25, "pulse_speed": 2.5, "base_z": 0.0, "base_y": 7.6}
+
+# One ribbon per reserved berth. Change its geometry only when a route
+# changes or the tail leaves the junction, never on a regular HUD refresh.
+func _trace(strip: MeshInstance3D, lane: int, train: TrainController) -> void:
+	var source := 0
+	if train and (train.state == S.OUTER or train.occupies_junction()):
+		source = train.approach_lane
+	if strip.get_meta("source",-1) == source:
+		return
+	strip.set_meta("source",source)
+	var points := PackedVector3Array()
+	var x := RailLayout.rail(lane)
+	if source>0:
+		points.append(Vector3(RailLayout.rail(source),STRIP_Y,RailLayout.OUTER))
+		if train.route_path:
+			for i in train.route_path.point_count:
+				points.append(train.route_path.get_point_position(i)+Vector3.UP*STRIP_Y)
+		else:
+			points.append(Vector3(x,STRIP_Y,RailLayout.SOUTH))
+	else:
+		points.append(Vector3(x,STRIP_Y,RailLayout.SOUTH))
+	points.append(Vector3(x,STRIP_Y,STRIP_END))
+	var vertices := PackedVector3Array()
+	for i in points.size():
+		var tangent := points[mini(i+1,points.size()-1)]-points[maxi(i-1,0)]
+		var offset := Vector3.UP.cross(tangent).normalized()*(STRIP_WIDTH*0.5)
+		vertices.append(points[i]-offset)
+		vertices.append(points[i]+offset)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	var ribbon := ArrayMesh.new()
+	ribbon.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLE_STRIP,arrays)
+	strip.mesh = ribbon
 
 func sync(rail: TimetableManager) -> void:
 	if not rail:
@@ -74,6 +101,7 @@ func sync(rail: TimetableManager) -> void:
 			beacon.visible = false
 			continue
 
+		_trace(strip,id,occ)
 		_active_lanes.append(id)
 		strip.visible = true
 
@@ -115,7 +143,7 @@ func sync(rail: TimetableManager) -> void:
 			alpha = 0.30
 			speed = 3.4
 			show_beacon = true
-			label_text = "ENTRY • %s" % occ.id
+			label_text = "%s • %s" % [occ.id,occ.inbound_label()]
 		elif occ.state in [S.UNLOAD, S.BOARD]:
 			color = TSWTheme.AMBER
 			alpha = 0.16
@@ -135,13 +163,16 @@ func sync(rail: TimetableManager) -> void:
 		st.color = color
 		st.base_alpha = alpha
 		st.pulse_speed = speed
-		st.base_z = clampf(target_z, -145.0, 145.0)
+		if occ.state == S.OUTER and is_instance_valid(occ.model):
+			target_z = occ.model.cab_position().z
+		st.base_z = clampf(target_z, RailLayout.PORTAL, 145.0)
 		st.base_y = 7.4
 		beacon.visible = show_beacon
 		if show_beacon:
 			beacon.text = label_text
 			beacon.modulate = color
-			beacon.position = Vector3(RailLayout.rail(id), st.base_y, st.base_z)
+			var beacon_x := RailLayout.rail(occ.approach_lane) if occ.state == S.OUTER else RailLayout.rail(id)
+			beacon.position = Vector3(beacon_x, st.base_y, st.base_z)
 
 func _process(delta: float) -> void:
 	if _active_lanes.is_empty():

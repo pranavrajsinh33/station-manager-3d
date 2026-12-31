@@ -103,11 +103,11 @@ func update_rows() -> void:
 		row.lanes.visible = can_reroute
 		row.entry.visible = t.platform > 0
 		row.departure.visible = t.platform > 0
-		row.follow.visible = t.platform > 0
+		row.follow.visible = is_instance_valid(t.model)
 		row.progress.visible = t.state in [S.APPROACH, S.UNLOAD, S.BOARD, S.DEPART]
 		row.progress.value = t.progress_ratio() * 100
 		if not t.platform:
-			row.state.text = rail.conflict_reason(t) if rail.has_conflict(t) else ("Through • P%d suggested" % t.required if t.required else "At outer signal")
+			row.state.text = rail.conflict_reason(t) if rail.has_conflict(t) else (t.inbound_label() + (" • Through" if t.required else ""))
 			for lane in range(1, RailLayout.COUNT + 1):
 				var b: Button = row.lanes.get_child(lane - 1)
 				b.visible = true
@@ -133,7 +133,10 @@ func update_rows() -> void:
 			detail = "Reserved • Clear Entry or switch PF"
 		elif t.state in [S.UNLOAD, S.BOARD]:
 			detail += " • %ds to ready" % ceili(maxf(0, float(t.spec.dwell) - t.dwell))
-		row.state.text = "PF %02d  /  %s" % [t.platform, detail]
+		var location := t.inbound_label() if t.state in [S.OUTER,S.APPROACH,S.THROUGH] else "PF %02d" % t.platform
+		if not t.crossing_train.is_empty():
+			detail = "Waiting for %s" % t.crossing_train
+		row.state.text = "%s  /  %s" % [location,detail]
 	if next_cursor != rail.cursor:
 		next_cursor = rail.cursor
 		for child in upcoming.get_children():

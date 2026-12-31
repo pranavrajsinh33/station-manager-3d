@@ -30,6 +30,7 @@ func _hall(site) -> void:
 	# Mint's mesh faces +Z. Its platform apron is just below the existing
 	# walking surface. The stair and truss remain behind the track clearance.
 	var hall := HALL.instantiate() as Node3D
+	preload("res://Scripts/Station/SurfaceLibrary.gd").paint_import(hall,true)
 	hall.name = "AhmedabadPlatformHall"
 	hall.rotation.y = PI/2
 	hall.scale = Vector3(13.8,9.6,7.15)

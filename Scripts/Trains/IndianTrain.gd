@@ -3,9 +3,15 @@ extends Node3D
 
 # Rail Island GLBs use +X forward and Y up. Meshes share GPU resources per consist.
 var packed := {}
+var coaches: Array[Node3D] = []
+var rail_distance := 0.0
+var centers: Array[float] = []
+var wheelbases: Array[float] = []
+var spans: Array[float] = []
 var doors: Array[Node3D] = []
-var door_material := StandardMaterial3D.new()
-var edge_material := StandardMaterial3D.new()
+const SURFACES := preload("res://Scripts/Station/SurfaceLibrary.gd")
+var door_material := SURFACES.enamel(Color("101922"))
+var edge_material := SURFACES.enamel(Color("e8b04a"))
 
 func build(service) -> void:
 	var count := int(service.spec.cars)
@@ -16,8 +22,6 @@ func build(service) -> void:
 	# The fleet GLBs store linear paint colours in COLOR_0, not in textures.
 	var livery := ShaderMaterial.new()
 	livery.shader = preload("res://Shaders/RailPaint.gdshader")
-	door_material.albedo_color = Color("101922")
-	edge_material.albedo_color = Color("e8b04a")
 	for i in count:
 		var first := i == 0
 		var last := i == count-1
@@ -33,7 +37,13 @@ func build(service) -> void:
 		if not packed.has(asset):
 			packed[asset] = load("res://Models/Rail/%s.glb" % asset)
 		var car: Node3D = packed[asset].instantiate()
-		add_child(car)
+		var coach := Node3D.new()
+		coach.name = "Vehicle_%02d" % (i+1)
+		add_child(coach)
+		coach.add_child(car)
+		coaches.append(coach)
+		spans.append(span)
+		wheelbases.append(span*0.70)
 		var mesh := car as MeshInstance3D
 		if mesh == null:
 			mesh = car.find_children("*","MeshInstance3D",true,false)[0] as MeshInstance3D
@@ -42,32 +52,54 @@ func build(service) -> void:
 		var direction := -1 if multiple and last else 1
 		var scale_x := (span-0.025)/box.size.x
 		var center := remaining-span*0.5
+		centers.append(center)
+		coach.position.z = center
+		_collider(coach,service,span)
 		car.rotation.y = -direction*PI/2
 		car.scale = Vector3(scale_x,1,1)
-		car.position = Vector3(0,0.47-box.position.y,center-direction*box.get_center().x*scale_x)
+		car.position = Vector3(0,0.47-box.position.y,-direction*box.get_center().x*scale_x)
 		if multiple or (not first and unit != "boxn"):
-			_add_doors(unit,first or last,car.position.z,direction*scale_x,box.size.z/2)
+			_add_doors(coach,unit,first or last,car.position.z,direction*scale_x,box.size.z/2)
 		remaining -= span
-	_lamps(service.length_m*0.5)
+	_lamps()
+
+func _collider(coach: Node3D,service,span: float) -> void:
 	var body := AnimatableBody3D.new()
 	body.sync_to_physics = false
 	body.set_meta("train_id",service.id)
 	body.set_meta("description",service.spec.name+" • "+service.destination)
 	var collider := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
-	shape.size = Vector3(3.45,4.3,service.length_m)
+	shape.size = Vector3(3.45,4.3,span)
 	collider.shape = shape
 	collider.position.y = 2.6
 	body.add_child(collider)
-	add_child(body)
+	coach.add_child(body)
 
-func _lamps(half: float) -> void:
+# One translation for the audio/camera root, independent yaw for each rigid
+# vehicle. The two bogie centres ride on the same curve at different distances.
+func ride(path: Curve3D, target: float, distance: float) -> void:
+	rail_distance = distance
+	position = RailLayout.point(path,target,distance)
+	if not path:
+		return
+	for i in coaches.size():
+		var center := distance+centers[i]
+		var half_base := wheelbases[i]*0.5
+		var front := RailLayout.point(path,target,center+half_base)
+		var rear := RailLayout.point(path,target,center-half_base)
+		var axis := front-rear
+		var yaw := atan2(axis.x,axis.z)
+		coaches[i].transform = Transform3D(Basis(Vector3.UP,yaw),(front+rear)*0.5-position)
+
+func cab_position() -> Vector3:
+	return coaches[0].to_global(Vector3(0,2.6,spans[0]*0.5-4.0))
+
+func _lamps() -> void:
 	for end in [-1,1]:
-		var mat := StandardMaterial3D.new()
-		mat.emission_enabled = true
-		mat.emission = Color("ffe6af") if end == 1 else Color("ff2216")
-		mat.albedo_color = mat.emission
-		mat.emission_energy_multiplier = 3
+		var index := 0 if end==1 else coaches.size()-1
+		var half := spans[index]*0.5
+		var mat := SURFACES.enamel(Color("ffe6af") if end == 1 else Color("ff2216"),3.0)
 		var lens := SphereMesh.new()
 		lens.radius = 0.083
 		lens.height = 0.166
@@ -78,10 +110,10 @@ func _lamps(half: float) -> void:
 			var lamp := MeshInstance3D.new()
 			lamp.mesh = lens
 			lamp.position = Vector3(side*0.84,1.98,end*(half-0.55))
-			add_child(lamp)
+			coaches[index].add_child(lamp)
 
 # Sliding aperture over the static imported door faces. Only expose the platform side.
-func _add_doors(unit: String, cab: bool, center: float, factor: float, width: float) -> void:
+func _add_doors(coach: Node3D, unit: String, cab: bool, center: float, factor: float, width: float) -> void:
 	var points := [-10.3,10.3]
 	var opening := 0.89
 	match unit:
@@ -97,7 +129,8 @@ func _add_doors(unit: String, cab: bool, center: float, factor: float, width: fl
 		aperture.position = Vector3(0,2.64,center+z*factor)
 		aperture.set_meta("offset",minf(1.78,width+0.015))
 		aperture.visible = false
-		add_child(aperture)
+		aperture.set_meta("berth_z",coach.position.z+aperture.position.z)
+		coach.add_child(aperture)
 		doors.append(aperture)
 		for side in [0,-1,1]:
 			var part := MeshInstance3D.new()

@@ -687,6 +687,16 @@ func refresh() -> void:
 
 	if guiding:
 		_guide_step(current, best_lane)
+	if current and current.approach_lane and current.state in [S.OUTER,S.APPROACH,S.THROUGH]:
+		if current.platform == 0:
+			status.text = "%s • %s" % [current.inbound_label(),status.text]
+		elif current.can_clear_entry():
+			status.text = "%s • Clear Entry or choose another platform" % current.inbound_label()
+		elif current.entry_green:
+			status.text = "%s • %s" % [current.inbound_label(),TrainController.NAMES[current.state]]
+	if current and not current.crossing_train.is_empty():
+		status.text = "Entry held • Waiting for %s to clear switches" % current.crossing_train
+		status.add_theme_color_override("font_color", TSWTheme.AMBER)
 	_displayed_trains = sorted
 	_ensure_row_pool(sorted.size())
 	empty_queue_label.visible = sorted.is_empty()
@@ -721,7 +731,7 @@ func refresh() -> void:
 		else:
 			panel.add_theme_stylebox_override("panel", row_normal_style)
 
-		var berth_str := "P%d" % t.platform if t.platform else ("REQ P%d" % t.required if t.required else "OUTER")
+		var berth_str := "P%d" % t.platform if t.platform else ("OUT %d" % t.approach_lane if t.approach_lane else "QUEUE")
 		var state_str: String = "READY" if ready else ("LATE" if delayed else ("HELD" if t.state == S.HELD else String(TrainController.NAMES[t.state]).to_upper()))
 		var prefix := "! " if (conflict or delayed) else ("✓ " if ready else "")
 		sel.text = "%s%s  %s • %s • %s" % [prefix, t.id, berth_str, state_str, _format_timer(t)]

@@ -20,6 +20,12 @@ Wheel impacts follow each moving train's distance along the rails. A double beep
 
 The queue, Lines and Timetable let you reserve platforms and clear signals. Leave the signal red to hold a train. Day one has 18 services. The second train arrives after 34 seconds. Later shifts add up to five services, with at least 18 seconds between arrivals.
 
+### Approach switches
+
+Each service arrives on an available outer track before you reserve a platform. On a fresh shift L101 comes to outer signal 2. Select P3 directly, or select P2 and change to P3 while Entry is red. The desk shows **Outer 2 → P3**. Clear Entry to turn signal 2 green and send the train across the highlighted switches to platform 3. The outer track and platform reservation are saved independently. Use the Approach camera for an overview or CAM to follow the locomotive. Each vehicle follows the same crossover at its own distance along the rails. If two paths overlap, the second Entry stays red until the first train clears the junction. Parallel routes can proceed together.
+
+Stopping services have a 19-second approach allowance. Through trains run at a constant 23 metres per simulation second along the route. The north portal, outer signal and junction geometry are defined in RailLayout.
+
 ### Passenger movement and signs
 
 Each platform has a double-sided service board under its central canopy. The board shows the assigned service and destination, warns of non-stop trains and counts down boarding. The ring on the dispatch desk shows seconds remaining until Exit becomes available. A finished countdown leaves the train waiting for manual clearance.
@@ -45,3 +51,9 @@ The game stores shifts and settings in `user://dispatch.json` with a previous ve
 ### Ahmedabad platform hall
 
 Cycle the camera to **Hall** with the camera preset button or V to see the station building on Platform 1. Tapping the building uses the same selection and reservation controls as tapping Platform 1. All eight platforms have Gujarati, Hindi and English station boards, tactile safety strips and colour-banded edges. The hall is a fictional addition to Ahmedabad. See [station model and font credits](Models/Station/CREDITS.md).
+
+### Evening lighting and river view
+
+Use the camera preset button or V to cycle to **River** after Panorama. This view looks west across a fictional riverfront beyond the station. The boats, hills and river are scenery. The dispatch clock controls the sun, cloud lighting and reflections. Evening light is strongest around 18:00–19:00.
+
+The station uses procedural surface finishes, instanced leaf cards and ridged terrain. The new materials need no external image files. Existing textured model skins and baked indirect lighting remain in use. The volumetric pass approximates shade from the eight shelters and footbridge. Soft bloom is enabled on Medium and High with Battery Saver off. Colour grading, vignette and grain are confined to the 3D view.

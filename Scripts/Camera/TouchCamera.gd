@@ -19,7 +19,7 @@ const POSE_SMOOTH := 16.0
 const ZOOM_SMOOTH := 16.0
 const PAN_DAMPING := 9.5
 const MAX_INERTIA_SPEED := 190.0
-const PRESETS := ["overview", "hall", "top", "approach", "panorama"]
+const PRESETS := ["overview", "hall", "top", "approach", "panorama", "river"]
 
 var tracking: Node3D
 var nose := 0.0
@@ -148,10 +148,15 @@ func set_preset(preset_name: String, immediate := false) -> void:
 			_target_tilt = 1.26
 			_target_distance = 116.0
 		"approach":
-			_target_focus = Vector3(0.0, 1.5, -46.0)
+			_target_focus = Vector3(0.0, 1.5, -178.0)
 			_target_yaw = 0.0
 			_target_tilt = 0.68
-			_target_distance = 74.0
+			_target_distance = 122.0
+		"river":
+			_target_focus = Vector3(-109.0,3.5,68.0)
+			_target_yaw = 1.42
+			_target_tilt = 0.23
+			_target_distance = 31.0
 		"panorama":
 			_target_focus = Vector3(0.0, 2.0, 8.0)
 			_target_yaw = 0.56
@@ -548,8 +553,10 @@ func _process(delta: float) -> void:
 			reset(false)
 		else:
 			var desired := tracking.position + Vector3(0.0, 2.6, nose)
+			if tracking is IndianTrain:
+				desired = (tracking as IndianTrain).cab_position()
 			desired.x = clampf(desired.x, -bounds.x, bounds.x)
-			desired.z = clampf(desired.z, -FOLLOW_MAX_Z, FOLLOW_MAX_Z)
+			desired.z = clampf(desired.z, RailLayout.PORTAL-8.0, FOLLOW_MAX_Z)
 			_target_focus = desired
 			if _follow_blend < 1.0:
 				_follow_blend = minf(1.0, _follow_blend + dt * FOLLOW_BLEND_SPEED)
