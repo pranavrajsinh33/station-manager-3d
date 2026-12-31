@@ -3,43 +3,48 @@ extends RefCounted
 
 signal minute_changed(minute: int)
 signal period_changed(period: String)
-signal closed
 
 const OPEN := 300
-const CLOSE := 1440
-const DURATION := 480.0
+const DURATION := 3600.0
+const SECONDS_PER_MINUTE := DURATION/1440.0
 const PERIODS := {
-	300: "Opening", 450: "Morning rush", 600: "Midday",
-	1020: "Evening peak", 1260: "Late service", 1440: "Closed"
+	0:"Night freight", 300:"Early service", 480:"Morning rush",
+	660:"Midday", 960:"Evening peak", 1200:"Late service"
 }
 var minute := OPEN
 var period: String = PERIODS[OPEN]
 var elapsed := 0.0
 var day := 1
 
+static func absolute_minute(seconds: float) -> int:
+	return OPEN+floori(seconds/SECONDS_PER_MINUTE+0.000001)
+
+static func time_at(seconds: float) -> String:
+	var value := absolute_minute(seconds)%1440
+	return "%02d:%02d" % [floori(value/60.0),value%60]
+
+func restore(seconds: float) -> void:
+	elapsed = seconds
+	var value := absolute_minute(elapsed)
+	minute = value%1440
+	day = 1+floori(value/1440.0)
+	for start in PERIODS:
+		if minute>=start:
+			period = PERIODS[start]
+
 func advance(seconds: float) -> void:
-	if minute == CLOSE:
-		return
-	elapsed = minf(elapsed + seconds, DURATION)
-	var target := OPEN + floori((CLOSE - OPEN) * elapsed / DURATION + 0.000001)
-	while minute < target:
-		minute += 1
+	var previous := absolute_minute(elapsed)
+	elapsed += seconds
+	var target := absolute_minute(elapsed)
+	while previous<target:
+		previous += 1
+		minute = previous%1440
+		if minute==0:
+			day += 1
 		if PERIODS.has(minute):
 			period = PERIODS[minute]
 			period_changed.emit(period)
 		minute_changed.emit(minute)
-	if minute == CLOSE:
-		closed.emit()
-
-func next_day() -> void:
-	if minute != CLOSE:
-		return
-	day += 1
-	elapsed = 0.0
-	minute = OPEN
-	period = PERIODS[OPEN]
-	period_changed.emit(period)
-	minute_changed.emit(minute)
 
 func clock_text() -> String:
-	return "%02d:%02d" % [floori(minute / 60.0) % 24, minute % 60]
+	return time_at(elapsed)

@@ -6,7 +6,7 @@ var stop := SURFACES.enamel(Color.BLACK)
 var proceed := SURFACES.enamel(Color.BLACK)
 var green := true
 
-func setup(lane: int, outbound: bool, length_m: float) -> void:
+func setup(lane: int, outbound: bool, length_m: float, direction: int) -> void:
 	var model := ASSET.instantiate() as Node3D
 	preload("res://Scripts/Station/SurfaceLibrary.gd").paint_import(model)
 	add_child(model)
@@ -19,8 +19,8 @@ func setup(lane: int, outbound: bool, length_m: float) -> void:
 			mesh.material_override = proceed
 		elif key.begins_with("lampblue"):
 			mesh.material_override = off
-	position = Vector3(RailLayout.x(lane,5.35),0,length_m*0.5+3 if outbound else RailLayout.OUTER+2.0)
-	rotation.y = PI
+	position = Vector3(RailLayout.x(lane,5.35),0,direction*(length_m*0.5+3 if outbound else RailLayout.OUTER+2.0))
+	rotation.y = PI if direction==1 else 0.0
 	set_green(false)
 
 func set_green(value: bool) -> void:

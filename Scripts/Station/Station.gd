@@ -58,6 +58,10 @@ func _yaw_part(key: String, center: Vector3, size: Vector3, yaw: float) -> void:
 	batches[key].append(Transform3D(basis, center))
 
 func _build_throat_crossovers() -> void:
+	_build_ladder(1)
+	_build_ladder(-1)
+
+func _build_ladder(direction: int) -> void:
 	# Shared segments are drawn once even if several routes use them.
 	var drawn := {}
 	var switches := {}
@@ -67,9 +71,9 @@ func _build_throat_crossovers() -> void:
 			if destination == origin:
 				continue
 			var target := RailLayout.rail(destination)
-			var last := Vector3(source,0,RailLayout.NORTH)
+			var last := Vector3(source,0,direction*RailLayout.NORTH)
 			for z in range(RailLayout.NORTH+1,RailLayout.SOUTH+1):
-				var point := Vector3(RailLayout.crossover_x(source,target,z),0,z)
+				var point := Vector3(RailLayout.crossover_x(source,target,z),0,z*direction)
 				var delta := point-last
 				var mid := (point+last)*0.5
 				var segment := Vector3i(roundi(last.x*1000),roundi(point.x*1000),z)
@@ -93,13 +97,13 @@ func _build_throat_crossovers() -> void:
 					var motor := Vector2i(origin,signi(destination-origin))
 					if not switches.has(motor):
 						switches[motor] = true
-						_part("jct_frame",Vector3(source-motor.y*1.95,0.24,z),Vector3(0.56,0.32,0.95))
-						_part("jct_warning",Vector3(source-motor.y*1.95,0.48,z),Vector3(0.23,0.16,0.31))
+						_part("jct_frame",Vector3(source-motor.y*1.95,0.24,z*direction),Vector3(0.56,0.32,0.95))
+						_part("jct_warning",Vector3(source-motor.y*1.95,0.48,z*direction),Vector3(0.23,0.16,0.31))
 	# A clear span over the ladder keeps columns out of every route.
 	for z in range(-325,-90,32):
 		for side in [-1,1]:
-			_part("jct_frame",Vector3(side*50,3.65,z),Vector3(0.25,7.3,0.25))
-		_part("jct_steel",Vector3(0,7.35,z),Vector3(100,0.26,0.25))
+			_part("jct_frame",Vector3(side*50,3.65,z*direction),Vector3(0.25,7.3,0.25))
+		_part("jct_steel",Vector3(0,7.35,z*direction),Vector3(100,0.26,0.25))
 
 func construct(data: Dictionary, preparing_bake := false) -> void:
 	location = data
@@ -136,7 +140,7 @@ func construct(data: Dictionary, preparing_bake := false) -> void:
 	_build_throat_crossovers()
 	for pair in range(1,RailLayout.COUNT+1,2):
 		var base := RailLayout.origin(pair)
-		for z in range(-90,151,30):
+		for z in range(-90,91,30):
 			for side in [-1,1]:
 				_part("frame", Vector3(base+4.22*side,3.65,z), Vector3(0.16,7.3,0.16))
 			_part("steel", Vector3(base,7.2,z), Vector3(9,0.18,0.15))
@@ -218,14 +222,14 @@ func _platform(id: int, side: int, length_m: int) -> void:
 	_part("frame", Vector3(rail,6.3,0), Vector3(0.029,0.029,370))
 	# Unbaked tunnel extensions so tracks continue seamlessly inside both portals.
 	for end_sign in [-1,1]:
-		var reach := 535.0 if end_sign<0 else 385.0
+		var reach := 535.0
 		var ext_z: float = end_sign*(185.0+reach)*0.5
 		var span := reach-185.0
 		_part("jct_track", Vector3(rail,0.08,ext_z), Vector3(4.5,0.2,span))
 		for offset in [-0.84,0.84]:
 			_part("jct_steel",Vector3(rail+offset,0.39,ext_z),Vector3(0.065,0.16,span))
 		_part("jct_frame",Vector3(rail,6.3,ext_z),Vector3(0.029,0.029,span))
-		for i in range(301,590 if end_sign<0 else 330):
+		for i in range(301,590):
 			_part("jct_sleeper",Vector3(rail,0.24,end_sign*i*0.6),Vector3(2.55,0.15,0.24))
 	_part("paving", Vector3(center,0.62,0), Vector3(9.4,1.24,length_m))
 	var half := length_m >> 1

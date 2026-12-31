@@ -104,9 +104,9 @@ func populate(station) -> void:
 	for z in [-1,1]:
 		for i in range(-7,8):
 			var h := rng.randf_range(9,38)
-			part("cream",i*18,h/2,(RailLayout.PORTAL-36 if z<0 else 228.0),16,h,16)
+			part("cream",i*18,h/2,z*(-RailLayout.PORTAL+36),16,h,16)
 			for level in range(3,int(h),3):
-				part("frame",i*18,level,(RailLayout.PORTAL-27.9 if z<0 else 219.9),14,1.3,0.2)
+				part("frame",i*18,level,z*(-RailLayout.PORTAL+27.9),14,1.3,0.2)
 	_canopies()
 	preload("res://Scripts/Station/Riverbank.gd").new().build(site)
 
@@ -114,7 +114,7 @@ func _tunnel_portals() -> void:
 	# Multi-track cut-and-cover portals at both corridor ends so trains emerge
 	# from and disappear into real dark tunnels instead of popping in/out of void.
 	for dir in [-1, 1]:
-		var face_z: float = RailLayout.PORTAL if dir<0 else 192.0
+		var face_z: float = -dir*RailLayout.PORTAL
 		var deep_z: float = face_z+dir*32.0
 		# Retaining wall piers between and outside the 4 track pairs.
 		for pier_x in [-61.0, -28.0, 0.0, 28.0, 61.0]:

@@ -39,6 +39,8 @@
     }
   },
   "schedule": [
+    [0, "RJ50", "rajdhani", "New Delhi", 4],
+    [0, "EX52", "express", "Surat", 2],
     [0, "L101", "local", "Nadiad", 0],
     [3, "EX12", "express", "Mumbai Central", 0],
     [16, "L103", "local", "Anand", 0],

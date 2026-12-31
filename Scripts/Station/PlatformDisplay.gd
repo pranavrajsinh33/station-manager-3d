@@ -35,13 +35,18 @@ func show_train(t: TrainController) -> void:
 	var tint := GOLD
 	if t:
 		heading = "%02d  %s   %s" % [number,t.id,t.destination.to_upper()]
-		if t.required:
+		if t.held_for_pass and t.state==S.READY:
+			message = "HELD FOR PASSING TRAIN"
+		elif t.loop_stop:
+			message = "FREIGHT   •   STAND BACK"
+			tint = RED
+		elif t.required:
 			message = "NON-STOP   •   STAND BACK"
 			tint = RED
 		else:
 			match t.state:
 				S.OUTER,S.HELD:
-					message = "AT OUTER SIGNAL"
+					message = TrainController.outer_label(t.approach_lane).to_upper()
 				S.APPROACH:
 					message = "ARRIVING   •   STAND BACK"
 				S.UNLOAD:

@@ -55,8 +55,7 @@ func _ridges(site) -> void:
 			var v := Vector2(cos(angle),sin(angle))*(242.0+u*142.0)
 			var ridge := clampf(0.52+noise.get_noise_2d(v.x,v.y)*0.54,0.0,1.0)
 			var y := -3.0+pow(sin(PI*u) if row<ROWS else 0.0,0.85)*(24.0+ridge*94.0)
-			if v.y<0:
-				y = lerpf(-3.0,y,smoothstep(57.0,109.0,absf(v.x)))
+			y = lerpf(-3.0,y,smoothstep(57.0,109.0,absf(v.x)))
 			surface.add_vertex(Vector3(v.x,y,v.y))
 			if row>0 and i>0:
 				var b := row*(STEPS+1)+i

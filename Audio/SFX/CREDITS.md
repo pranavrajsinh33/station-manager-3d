@@ -1,3 +1,5 @@
+The departure-ready bell in `departure_ready.wav` is an original synthesized two-pulse notification, mono 44.1 kHz 16-bit PCM.
+
 # Rolling stock effects
 
 `rail_joint.wav` and `door_warning.wav` are original synthesized effects, mono 44.1 kHz 16-bit PCM. The wheel impact uses a noise transient and damped resonances. The door warning uses two short electronic pulses.

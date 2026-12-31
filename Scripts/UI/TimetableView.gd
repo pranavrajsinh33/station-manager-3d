@@ -31,7 +31,7 @@ func setup(owner_panel) -> void:
 
 func _add_service(t: TrainController) -> Dictionary:
 	var card := PanelContainer.new()
-	var card_accent := TSWTheme.AMBER if t.required else TSWTheme.CYAN
+	var card_accent: Color = TSWTheme.PRIORITY[t.priority]
 	var card_style := TSWTheme.box(TSWTheme.BG_CARD, card_accent, 2, 1, 3, card_accent)
 	card_style.content_margin_left = 10
 	card_style.content_margin_right = 8
@@ -45,8 +45,8 @@ func _add_service(t: TrainController) -> Dictionary:
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", 8)
 	body.add_child(header)
-	hud._mono(header, t.id, TSWTheme.AMBER if t.required else TSWTheme.CYAN_SOFT, 14, true)
-	var name_label: Label = hud._text(header, "%s  •  %s  •  %dm" % [t.destination.to_upper(), t.spec.name, t.length_m], TSWTheme.TEXT, 13, TSWTheme.ui_medium())
+	hud._mono(header, "#%d %s" % [t.priority, t.id], card_accent, 14, true)
+	var name_label: Label = hud._text(header, "%s  •  %s  •  %s  •  %dm" % [t.destination.to_upper(), t.direction_label(), t.spec.name, t.length_m], TSWTheme.TEXT, 13, TSWTheme.ui_medium())
 	hud._stretch(name_label)
 	var timer: Label = hud._mono(header, "", hud.MUTED, 13, true)
 	var controls := HBoxContainer.new()
@@ -107,7 +107,7 @@ func update_rows() -> void:
 		row.progress.visible = t.state in [S.APPROACH, S.UNLOAD, S.BOARD, S.DEPART]
 		row.progress.value = t.progress_ratio() * 100
 		if not t.platform:
-			row.state.text = rail.conflict_reason(t) if rail.has_conflict(t) else (t.inbound_label() + (" • Through" if t.required else ""))
+			row.state.text = rail.conflict_reason(t) if rail.has_conflict(t) else (t.inbound_label() + (" • Non-stop • Select platform" if t.auto_pass() else (" • Freight" if t.required else "")))
 			for lane in range(1, RailLayout.COUNT + 1):
 				var b: Button = row.lanes.get_child(lane - 1)
 				b.visible = true
@@ -124,7 +124,7 @@ func update_rows() -> void:
 				b.disabled = is_current or not rail.available(t, lane)
 				b.text = "P%d*" % lane if is_current else ("P%d★" % lane if t.required == lane else "P%d" % lane)
 				b.add_theme_stylebox_override("normal", TSWTheme.box(Color("3b2908") if is_current else Color("18222e"), TSWTheme.AMBER if is_current else TSWTheme.BORDER, 2, 1))
-		_lamp(row.entry, "ENTRY", t.entry_green, t.can_clear_entry())
+		_lamp(row.entry, "ENTRY", t.entry_aspect(), t.can_clear_entry())
 		_lamp(row.departure, "EXIT", t.green, t.can_clear_exit())
 		var detail := String(TrainController.NAMES[t.state])
 		if t.can_clear_exit():
@@ -134,8 +134,14 @@ func update_rows() -> void:
 		elif t.state in [S.UNLOAD, S.BOARD]:
 			detail += " • %ds to ready" % ceili(maxf(0, float(t.spec.dwell) - t.dwell))
 		var location := t.inbound_label() if t.state in [S.OUTER,S.APPROACH,S.THROUGH] else "PF %02d" % t.platform
+		if t.held_for_pass:
+			detail = "Held for pass • Interlocking"
+		elif not t.exit_blocker.is_empty():
+			detail = "Exit blocked by "+t.exit_blocker
 		if not t.crossing_train.is_empty():
 			detail = "Waiting for %s" % t.crossing_train
+		if t.auto_pass() and t.state == S.OUTER:
+			detail = "Waiting for automatic clearance"
 		row.state.text = "%s  /  %s" % [location,detail]
 	if next_cursor != rail.cursor:
 		next_cursor = rail.cursor
@@ -143,8 +149,7 @@ func update_rows() -> void:
 			child.queue_free()
 		for item in rail.get_upcoming(0):
 			var req := int(item.required)
-			var note := "  •  KEEP P%d CLEAR" % req if req else ""
-			var line: Label = hud._mono(upcoming, "%s   %-5s   %s (%dm)  ›  %s%s" % [item.clock, item.id, item.name, item.length_m, item.destination.to_upper(), note], TSWTheme.AMBER if req else TSWTheme.TEXT, 12, false)
+			var note := "  •  Non-stop" if req else ""
+			var heading := "Southbound" if int(item.direction)==1 else "Northbound"
+			var line: Label = hud._mono(upcoming, "D%d  %s   %s   #%d %-5s   %s (%dm)  ›  %s%s" % [item.day,item.clock,heading,item.priority,item.id, item.name, item.length_m, item.destination.to_upper(), note], TSWTheme.PRIORITY[int(item.priority)], 12, false)
 			line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		if rail.cursor >= rail.data.schedule.size():
-			hud._mono(upcoming, "No further arrivals today.", TSWTheme.TEXT_DIM, 12, false)

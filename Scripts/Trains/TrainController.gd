@@ -17,6 +17,13 @@ var timer := 0.0
 var dwell := 0.0
 var start_z: float
 var start_x: float
+var direction := 1
+var exit_lane := 0
+var exit_blocker := ""
+var held_for_pass := false
+var loop_stop := false
+var loop_preference := 7
+var pass_recorded := false
 var approach_lane := 0
 var route_path: Curve3D
 var start_distance := 0.0
@@ -26,19 +33,32 @@ var outer_z: float
 var staging := 1.0
 var model: IndianTrain
 var scored := false
+var manual_signals := false
 var entry_green := false
 var green := false
 var motion_rate := 1.0
 var blocked := false
 var uid := 0
 var scheduled_at := 0.0
-var priority := 1
 var wave_tag := ""
 var delay_ticks := 0
 var penalty_paid := 0
+# A lower rank takes precedence. Stopping pattern never changes the class.
+const PRIORITY_NAMES := ["", "Vande Bharat / Rajdhani", "Tejas", "Gatimaan", "Superfast", "MEMU", "Freight"]
+var priority: int
+
+static func priority_for(service: String) -> int:
+	match service:
+		"vande", "rajdhani": return 1
+		"express", "charter": return 2 # Ahmedabad uses Tejas for Express.
+		"gatimaan": return 3
+		"local": return 5
+		"goods": return 6
+		_: return 4 # Superfast, Shatabdi and sleeper services.
 
 func _init(row: Array, fleet: Dictionary, service_uid := 0, slack_delta := 0.0, wave := "") -> void:
 	scheduled_at = float(row[0])
+	direction = int(row[5]) if row.size()>5 else 1
 	id = String(row[1])
 	kind = String(row[2])
 	spec = fleet[kind]
@@ -47,9 +67,9 @@ func _init(row: Array, fleet: Dictionary, service_uid := 0, slack_delta := 0.0, 
 	uid = service_uid
 	wave_tag = wave
 	length_m = int(spec.cars * spec.pitch)
-	priority = 3 if (required != 0 or kind in ["vande", "rajdhani", "charter"]) else (2 if kind in ["express", "sleeper", "shatabdi"] else 1)
+	priority = priority_for(kind)
 	if required != 0:
-		due = maxf(32.0, 36.0 - slack_delta)
+		due = maxf(32.0, 36.0 - slack_delta) + run_up_seconds() * 0.5
 	else:
 		var base_slack := 24.0
 		if kind in ["express", "sleeper"]:
@@ -67,8 +87,11 @@ func is_delayed() -> bool:
 func is_urgent() -> bool:
 	return not scored and (is_delayed() or (platform == 0 and due - age <= 8.0) or (state == State.READY and due - age <= 6.0))
 
+func auto_pass() -> bool:
+	return required != 0 and kind != "goods" and not manual_signals
+
 func can_dispatch() -> bool:
-	return state == State.READY
+	return state == State.READY and not held_for_pass and exit_blocker.is_empty()
 
 func can_route() -> bool:
 	return state == State.OUTER and approach_lane>0 and not green and not entry_green
@@ -103,7 +126,7 @@ func arrive_on(lane: int, world: Node3D) -> void:
 	model = IndianTrain.new()
 	world.add_child(model)
 	model.build(self)
-	model.position = Vector3(start_x,0,start_z)
+	model.position = Vector3(start_x,0,direction*start_z)
 	model.set_meta("lane",approach_lane)
 	model.set_meta("train_id",id)
 
@@ -111,17 +134,32 @@ func reserve(track: int) -> void:
 	if not can_route() or not model or track<1 or track>RailLayout.COUNT:
 		return
 	platform = track
+	exit_lane = track if track%2==1 else track-1
 	prepare_path()
 
 func prepare_path() -> void:
 	start_x = RailLayout.rail(approach_lane)
 	route_path = RailLayout.crossover(start_x,RailLayout.rail(platform)) if platform>0 else null
 	start_distance = RailLayout.distance_at_start(route_path,start_z)
+	if platform>0:
+		if exit_lane==0:
+			exit_lane = platform if platform%2==1 else platform-1
+		model.exit_path = RailLayout.crossover(RailLayout.rail(exit_lane),RailLayout.rail(platform))
 
-func inbound_label() -> String:
-	if approach_lane == 0:
-		return "Waiting for outer track"
-	var origin := "Outer %d" % approach_lane
+func direction_label() -> String:
+	return "Southbound" if direction == 1 else "Northbound"
+
+# The outer signal stays on the original line even after a reroute.
+static func outer_label(lane: int, compact := false) -> String:
+	if lane == 0:
+		return "Queued" if compact else "Waiting for an outer signal"
+	return ("Outer P%d" if compact else "Outer at Platform %d") % lane
+
+static func exit_label(lane: int) -> String:
+	return "Exit line %d" % lane
+
+func inbound_label(compact := false) -> String:
+	var origin := outer_label(approach_lane, compact)
 	return origin + " → P%d" % platform if platform else origin
 
 func holds_outer() -> bool:
@@ -130,6 +168,9 @@ func holds_outer() -> bool:
 func occupies_junction() -> bool:
 	return state in [State.APPROACH,State.THROUGH] and route_distance(timer)-length_m*0.5 < RailLayout.SOUTH
 
+func entry_aspect() -> bool:
+	return entry_green and occupies_junction()
+
 func can_clear_entry() -> bool:
 	if not model or not platform or state!=State.OUTER or entry_green or not crossing_train.is_empty():
 		return false
@@ -137,13 +178,17 @@ func can_clear_entry() -> bool:
 		return false
 	return required==0 or green
 
+func can_reset_exit() -> bool:
+	# A through route is committed on Entry, a platform start on departure.
+	return green and not entry_green and state in [State.OUTER, State.PA]
+
 func can_clear_exit() -> bool:
-	return platform>0 and not green and (state==State.READY or (required!=0 and state==State.OUTER))
+	return platform>0 and not green and not held_for_pass and exit_blocker.is_empty() and (state==State.READY or (required!=0 and state==State.OUTER and crossing_train.is_empty()))
 
 func signal_entry() -> void:
 	if can_clear_entry():
 		entry_green = true
-		start_z = model.position.z
+		start_z = direction*model.position.z
 		start_distance = RailLayout.distance_at_start(route_path,start_z)
 		model.rail_distance = start_distance
 		timer = 0
@@ -156,35 +201,59 @@ func signal_exit() -> void:
 			state = State.PA
 			timer = 0
 
-const APPROACH_SECONDS := 19.0
+const APPROACH_SECONDS := 33.0
+const APPROACH_BRAKE := 9.0
+const DEPART_SPEED := 25.6
 const THROUGH_SPEED := 23.0
 const STAGING_SECONDS := 4.0
 const SPAWN_TUNNEL_Z := RailLayout.PORTAL-6.0
 const OUTER_STOP_Z := RailLayout.OUTER
-const EXIT_CLEAR_Z := 208.0
+const EXIT_CLEAR_Z := 355.0
 
-# Accelerate, cruise, then brake. The clock advances along the rails instead
-# of world Z, so a diagonal segment never produces a lateral speed spike.
+func run_up_seconds() -> float:
+	return 26.0 if kind == "goods" else 20.0
+
+# The outer approach is a quadratic stop. If cleared before it finishes,
+# carry its remaining speed through the signal instead of restarting.
+func _entry_speed() -> float:
+	return 2.0 * (outer_z - spawn_z) * (1.0 - staging) / STAGING_SECONDS
+
+# Integrate smoothstep velocity so traction builds gently from rest and
+# tapers off at cruise. Distance stays independent of frame and tick rates.
+func _run_distance(at: float, initial: float, cruise: float, rise: float) -> float:
+	if at >= rise:
+		return cruise * at + (initial - cruise) * rise * 0.5
+	var u := at / rise
+	return at * (initial + (cruise - initial) * u * u * (1.0 - 0.5 * u))
+
 func route_distance(at: float) -> float:
-	if state==State.THROUGH:
-		return start_distance+THROUGH_SPEED*at
-	const RISE := 2.5
-	const BRAKE := 5.5
-	var cruise := -start_distance/(APPROACH_SECONDS-(RISE+BRAKE)*0.5)
-	if at<RISE:
-		return start_distance+cruise*at*at/(2.0*RISE)
-	if at<APPROACH_SECONDS-BRAKE:
-		return start_distance+cruise*(at-RISE*0.5)
-	var left := maxf(0.0,APPROACH_SECONDS-at)
-	return -cruise*left*left/(2.0*BRAKE)
+	var initial := _entry_speed()
+	var rise := run_up_seconds()
+	if state == State.THROUGH:
+		return start_distance + _run_distance(at, initial, THROUGH_SPEED, rise)
+	# Keep the same cruise distance budget for heavy trains on short loops.
+	rise = minf(rise, APPROACH_SECONDS - APPROACH_BRAKE)
+	var cruise := (-start_distance - initial * rise * 0.5) / (APPROACH_SECONDS - (rise + APPROACH_BRAKE) * 0.5)
+	if at < APPROACH_SECONDS - APPROACH_BRAKE:
+		return start_distance + _run_distance(at, initial, cruise, rise)
+	var left := maxf(0.0, APPROACH_SECONDS - at)
+	return -cruise * left * left / (2.0 * APPROACH_BRAKE)
 
-func travel_z(at: float) -> float:
-	match state:
-		State.APPROACH, State.THROUGH:
-			return RailLayout.point(route_path,RailLayout.rail(platform),route_distance(at)).z
-		State.DEPART:
-			return 1.6 * at * at if at < 8.0 else 102.4 + 25.6 * (at - 8.0)
+func movement(at: float) -> float:
+	if state == State.DEPART:
+		return _run_distance(at, 0.0, DEPART_SPEED, run_up_seconds())
+	if state in [State.APPROACH, State.THROUGH]:
+		return route_distance(at)
 	return 0.0
+
+# Longitudinal distance in the train's own direction, even for south arrivals.
+func travel_z(at: float) -> float:
+	var d := movement(at)
+	if d<0.0:
+		return RailLayout.point(route_path,RailLayout.rail(platform),d).z
+	if model and model.exit_path:
+		return -RailLayout.point(model.exit_path,RailLayout.rail(platform),-d).z
+	return d
 
 func _has_clearance() -> bool:
 	match state:
@@ -207,18 +276,14 @@ func present(fractional_seconds: float) -> void:
 		return
 	if state == State.OUTER and staging < 1.0:
 		var next_s := clampf(staging + fractional_seconds / STAGING_SECONDS, 0.0, 1.0)
-		model.position.z = _staging_z(next_s)
+		model.position.z = direction*_staging_z(next_s)
 		return
 	if not _has_clearance():
 		return
 	var at := timer + fractional_seconds * motion_rate
 	match state:
-		State.APPROACH, State.THROUGH:
-			model.ride(route_path,RailLayout.rail(platform),route_distance(at))
-		State.DEPART:
-			model.position.z = travel_z(at)
-			model.rail_distance = model.position.z
-			model.rotation.y = 0.0
+		State.APPROACH, State.THROUGH, State.DEPART:
+			model.ride(route_path,RailLayout.rail(platform),movement(at))
 		State.UNLOAD:
 			model.rotation.y = 0.0
 			model.open_doors(platform, minf(dwell if blocked else dwell + fractional_seconds, 1.0))
@@ -229,8 +294,8 @@ func step(dt: float) -> void:
 	age += dt
 	if state == State.OUTER and staging < 1.0 and model != null:
 		staging = minf(1.0, staging + dt / STAGING_SECONDS)
-		model.position.z = _staging_z(staging)
-		start_z = model.position.z
+		model.position.z = direction*_staging_z(staging)
+		start_z = direction*model.position.z
 	if not _has_clearance():
 		return
 	if blocked and state in [State.UNLOAD,State.BOARD,State.PA]:
@@ -247,7 +312,7 @@ func step(dt: float) -> void:
 				timer = 0
 		State.UNLOAD, State.BOARD:
 			dwell += dt
-			if dwell >= spec.dwell:
+			if dwell >= (1.0 if loop_stop else float(spec.dwell)):
 				state = State.READY
 			elif dwell >= spec.dwell * 0.35:
 				state = State.BOARD

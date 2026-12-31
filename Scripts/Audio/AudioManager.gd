@@ -16,6 +16,8 @@ var clips := {}
 var loops := {}
 var pool: Array[AudioStreamPlayer3D] = []
 var ui := AudioStreamPlayer.new()
+# Tutorial speech runs independently of the station clock and SFX pool.
+var narrator := AudioStreamPlayer.new()
 var ui_pool: Array[AudioStreamPlayer] = []
 var ui_next := 0
 var next := 0
@@ -48,6 +50,8 @@ func setup(world: Node3D, values: Dictionary) -> void:
 				hall.wet = 0.09
 				AudioServer.add_bus_effect(index, hall)
 	apply()
+	narrator.bus = "Master"
+	add_child(narrator)
 	ui.bus = "SFX"
 	add_child(ui)
 	ui_pool.append(ui)
@@ -98,6 +102,13 @@ func apply() -> void:
 		var index := AudioServer.get_bus_index(title)
 		if index != -1:
 			AudioServer.set_bus_volume_db(index, linear_to_db(maxf(0.0001, float(settings.get(title, 0.8)))))
+
+func narrate(clip: AudioStreamOggVorbis) -> void:
+	narrator.stop()
+	narrator.stream = clip
+	if clip != null:
+		clip.loop = false
+		narrator.play()
 
 func _can_play(key: String) -> bool:
 	var min_gap := float(KEY_COOLDOWNS.get(key, 0.0))
@@ -244,7 +255,7 @@ func _update_rolling(delta: float) -> void:
 
 func mix(cycle: DayCycleManager) -> void:
 	var rush := cycle.period in ["Morning rush","Evening peak"]
-	var theme := "night" if cycle.minute>=1230 else ("rush" if rush else "day")
+	var theme := "night" if cycle.minute>=1230 or cycle.minute<300 else ("rush" if rush else "day")
 	for key in ["day","rush","night"]:
 		targets[key] = 0.29 if key==theme else 0.0
 	targets.traffic = 0.09 if theme=="night" else (0.21 if rush else 0.16)
@@ -254,6 +265,10 @@ func _process(delta: float) -> void:
 	duck = maxf(0.0, duck - delta)
 	var parent := get_parent()
 	var paused: bool = parent != null and (parent.get("suspended") == true or int(parent.get("speed")) == 0)
+	# Pausing the simulation gives players time to listen. Only suspend the
+	# voice when the application itself goes into the background.
+	if parent != null and narrator.stream != null:
+		narrator.stream_paused = bool(parent.get("suspended"))
 	if paused != _paused:
 		_paused = paused
 		for key in rolling.keys():
@@ -270,17 +285,19 @@ func _process(delta: float) -> void:
 			gain = 0.19 if settings.get("rain",false) else 0.0
 		if key == "crowd":
 			gain = minf(0.42,gain*0.6+platform_load*0.008)
-		if loops[key].bus == "Music":
+		if narrator.playing:
+			gain *= 0.24 if loops[key].bus == "Music" else 0.42
+		elif loops[key].bus == "Music":
 			if duck > 0.0:
 				gain *= 0.28
 			elif _paused:
 				gain *= 0.62
-		var fade := 1.25 if duck>0 and loops[key].bus=="Music" else 0.14
+		var fade := 1.25 if narrator.playing or (duck>0 and loops[key].bus=="Music") else 0.14
 		loops[key].volume_linear = move_toward(loops[key].volume_linear, gain, delta * fade)
 
 func shutdown() -> void:
 	set_process(false)
-	var all_players := []
+	var all_players := [narrator]
 	all_players.append_array(loops.values())
 	all_players.append_array(pool)
 	all_players.append_array(rolling.values())

@@ -16,7 +16,7 @@ var detail: Label
 var sign_button
 var console := preload("res://Scripts/UI/ControlRoom.gd").new()
 var speeds := {}
-var next: Button
+var navigation := {}
 var column := VBoxContainer.new()
 var desk := preload("res://Scripts/UI/DispatchDesk.gd").new()
 
@@ -185,17 +185,11 @@ func bind(manager) -> void:
 
 	detail = _text(ticker, "", WHITE, 13, TSWTheme.ui_regular())
 	_stretch(detail)
-	next = _button(ticker, "NEXT DAY", game.next_shift)
-	next.custom_minimum_size = Vector2(92, 26)
-	TSWTheme.apply_font(next, TSWTheme.mono_bold(), 11)
-	next.add_theme_stylebox_override("normal", _style(TSWTheme.AMBER, TSWTheme.GOLD))
-	next.add_theme_color_override("font_color", TSWTheme.INK)
-	next.hide()
-
 	# Bottom navigation bar.
 	var bottom := _bar(column, TSWTheme.BORDER, 1)
-	for section in ["Lines", "Timetable", "Log", "Settings"]:
+	for section in ["Interlocking", "Lines", "Timetable", "Log", "Settings"]:
 		var btn := _button(bottom, section.to_upper(), console.open.bind(section))
+		navigation[section] = btn
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.custom_minimum_size = Vector2(56, 32)
 		TSWTheme.apply_font(btn, TSWTheme.ui_bold(), 11)
@@ -211,7 +205,6 @@ func bind(manager) -> void:
 	game.cycle.minute_changed.connect(_time)
 	game.speed_changed.connect(_speed)
 	game.selected.connect(_inspect)
-	game.shift_finished.connect(_finished)
 
 	var cam = _camera()
 	if cam:
@@ -432,18 +425,15 @@ func _focus_upcoming(idx: int) -> void:
 	if req > 0:
 		if cam:
 			cam.focus_line(req)
-		detail.text = "%s (%dm) requires PF %d in %ds" % [String(row.id), int(row.length_m), req, ceili(float(row.eta))]
+		detail.text = "%s (%dm) suggested PF %d in %ds" % [String(row.id), int(row.length_m), req, ceili(float(row.eta))]
 	else:
 		if cam:
-			cam.set_preset("approach")
+			cam.set_preset("approach" if int(row.direction)==1 else "south")
 		detail.text = "%s (%dm) arriving in %ds" % [String(row.id), int(row.length_m), ceili(float(row.eta))]
 
 func _time(minute: int) -> void:
 	clock.text = "D%02d  %s" % [game.cycle.day, game.cycle.clock_text()]
 	period.text = game.cycle.period.to_upper()
-	if minute == DayCycleManager.OPEN:
-		next.hide()
-		detail.text = "Reserve a platform, then tap Entry to clear the signal."
 
 func _speed(speed: int) -> void:
 	for value in speeds:
@@ -453,18 +443,10 @@ func _speed(speed: int) -> void:
 		speeds[value].add_theme_stylebox_override("normal", _style(col if active else Color("161d26"), col if active else TSWTheme.BORDER))
 		speeds[value].add_theme_stylebox_override("hover", _style(col.lightened(0.14) if active else Color("1e2a38"), col))
 		speeds[value].add_theme_color_override("font_hover_color", TSWTheme.INK if active else WHITE)
-		speeds[value].disabled = game.cycle.minute == DayCycleManager.CLOSE
 
 func _inspect(target: Object) -> void:
-	if next.visible:
-		return
 	detail.text = str(target.get_meta("description", "Station")) if target else "Tap a platform or train to inspect"
 	desk.inspect(target)
-
-func _finished(_report: Dictionary) -> void:
-	next.show()
-	detail.text = game.rail.summary
-	console.open("Report")
 
 func _feedback() -> void:
 	game.audio.cue("click")
@@ -529,12 +511,10 @@ func _rail_status() -> void:
 		var req := int(row.get("required", 0))
 		var length_m := int(row.get("length_m", 0))
 		var eta := ceili(float(row.get("eta", 0.0)))
-		var note := "REQ P%d" % req if req > 0 else ("%dm!" % length_m if length_m > 144 else "%dm" % length_m)
-		btn.text = "%s  %s  •  %ds" % [String(row.id), note, eta]
-		var col: Color = WHITE
-		if req > 0 and (r.occupant(req) != null):
-			col = CORAL
-		elif req > 0 or length_m > 144:
-			col = GOLD
+		var note := "VIA P%d" % req if req > 0 else ("%dm!" % length_m if length_m > 144 else "%dm" % length_m)
+		if req > 0 and row.kind != "goods":
+			note = "NON-STOP"
+		btn.text = "%s  #%d %s  %s  %ds" % ["Southbound" if int(row.direction)==1 else "Northbound",row.priority,String(row.id),note,eta]
+		var col: Color = TSWTheme.PRIORITY[int(row.priority)]
 		btn.add_theme_color_override("font_color", col)
 		btn.tooltip_text = "%s (%s, %dm) → %s • Tap to focus camera" % [String(row.id), String(row.name), length_m, String(row.destination)]

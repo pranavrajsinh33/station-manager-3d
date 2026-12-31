@@ -2,7 +2,6 @@ extends Node
 
 signal simulation_step(seconds: float)
 signal speed_changed(value: int)
-signal shift_finished(report: Dictionary)
 signal selected(target: Object)
 
 const STEP := 0.1
@@ -12,10 +11,11 @@ var speed := 0
 var audio := StationAudio.new()
 var career := CareerSave.new()
 var settings := {"exposure":0.58,"Master":0.85,"Music":0.5,"SFX":0.85,"Ambience":0.55,"quality":1,"shadows":true,"battery":false,"rain":false,"haptics":true,"dispatch_guide":true}
-var last_report := {}
 var started := false
+var training := false
+var lesson_until := 0.0
+var lesson_rate := 1.0
 var checkpoint_time := 0.0
-static var jump_in := false
 var accumulator := 0.0
 var crowd_time := 0.0
 const station_key := "ahmedabad"
@@ -26,11 +26,13 @@ var closing := false
 
 func _ready() -> void:
 	get_tree().auto_accept_quit = false
+	training = get_tree().has_meta("adi_tutorial")
+	if training:
+		get_tree().remove_meta("adi_tutorial")
 	definitions = JSON.parse_string(FileAccess.get_file_as_string("res://Data/stations.json"))
 	settings.merge(career.data.settings,true)
 	station = definitions[station_key]
 	station.key = station_key
-	cycle.closed.connect(_close)
 	$World/Station.construct(station)
 	cycle.minute_changed.connect($World/Station.illuminate)
 	$World/Station.illuminate(cycle.minute)
@@ -41,7 +43,7 @@ func _ready() -> void:
 	add_child(audio)
 	audio.setup($World/Station,settings)
 	rail.configure(self,$World/Station)
-	if career.data.stations.has(station_key):
+	if not training and career.data.stations.has(station_key):
 		career.restore(self)
 	$World/Station.illuminate(cycle.minute)
 	audio.mix(cycle)
@@ -50,9 +52,13 @@ func _ready() -> void:
 	$World/Station.update_boards(rail)
 	_update_crowd()
 	$SafeArea.bind(self)
-	if jump_in:
-		jump_in = false
-		start()
+	if training:
+		started = true
+		$CameraControl.set_input_enabled(false)
+		$CameraControl.reset(true)
+		var lesson := preload("res://Scripts/UI/Tutorial.gd").new()
+		add_child(lesson)
+		lesson.begin.call_deferred(self, $SafeArea)
 	else:
 		$SafeArea.console.open("Welcome")
 	get_viewport().size_changed.connect(_resize)
@@ -75,35 +81,43 @@ func _update_crowd() -> void:
 	$World/Station.crowd.update_people(rail,maxf(0.0,accumulator),int(settings.quality))
 	audio.platform_load = $World/Station.crowd.visible_load
 
+func tutorial_complete() -> bool:
+	# Existing careers predate training. Settings-only saves are still new.
+	return bool(career.data.get("tutorial_complete", career.data.stations.has(station_key)))
+
+func launch_tutorial() -> void:
+	if started or closing:
+		return
+	save()
+	get_tree().set_meta("adi_tutorial", true)
+	_reload_station()
+
+func finish_tutorial() -> void:
+	if not training or closing:
+		return
+	career.data.tutorial_complete = true
+	career._write()
+	_reload_station()
+
+func _reload_station() -> void:
+	closing = true
+	suspended = true
+	audio.shutdown()
+	await get_tree().create_timer(0.18, true, false, true).timeout
+	get_tree().reload_current_scene()
+
 func start() -> void:
+	if training or not tutorial_complete():
+		return
 	started = true
 	var slot: Dictionary = career.data.stations.get(station_key,{})
 	$CameraControl.restore_view(slot.get("camera",{}))
-	if cycle.minute == DayCycleManager.CLOSE:
-		$SafeArea._finished(last_report)
-	else:
-		set_speed(1)
-		if cycle.elapsed==0:
-			save_opening()
-
-func save_opening() -> void:
-	if not career.data.has("opening"):
-		career.data.opening = {}
-	career.store_game(self)
-	career.data.opening[station_key] = career.data.stations[station_key].duplicate(true)
-	career._write()
-
-func restart_shift() -> void:
-	if career.data.get("opening",{}).has(station_key):
-		career.data.stations[station_key] = career.data.opening[station_key]
-	else:
-		career.data.stations.erase(station_key)
-	career._write()
-	started = false
-	jump_in = true
-	get_tree().reload_current_scene()
+	set_speed(1)
+	save()
 
 func save() -> void:
+	if training:
+		return
 	if started:
 		career.store_game(self)
 	else:
@@ -143,12 +157,17 @@ func _process(delta: float) -> void:
 	if checkpoint_time>=30:
 		checkpoint_time = 0
 		save()
-	$World/Station.traffic.advance(delta*speed)
-	accumulator += delta * speed
+	var seconds := delta * speed
+	if training:
+		seconds = minf(seconds * lesson_rate, maxf(0.0, lesson_until - rail.elapsed - accumulator))
+	$World/Station.traffic.advance(seconds)
+	accumulator += seconds
 	while accumulator >= STEP - 0.0000001 and speed > 0:
 		accumulator -= STEP
 		simulation_step.emit(STEP)
 		cycle.advance(STEP)
+	if training and rail.elapsed >= lesson_until - 0.000001:
+		set_speed(0)
 	# Draw at the current frame time while dispatch stays on its fixed clock.
 	for train in rail.active:
 		train.present(maxf(0.0, accumulator))
@@ -158,28 +177,9 @@ func _process(delta: float) -> void:
 		_update_crowd()
 
 func set_speed(value: int) -> void:
-	if value in [0, 1, 2] and cycle.minute < DayCycleManager.CLOSE:
+	if value in [0, 1, 2]:
 		speed = value
 		speed_changed.emit(speed)
-
-func _close() -> void:
-	speed = 0
-	accumulator = 0.0
-	rail.finish()
-	var report := {"summary":rail.summary}
-	speed_changed.emit(0)
-	last_report = report
-	audio.cue("complete")
-	save()
-	shift_finished.emit(report)
-
-func next_shift() -> void:
-	if cycle.minute == DayCycleManager.CLOSE:
-		last_report = {}
-		cycle.next_day()
-		rail.begin()
-		set_speed(1)
-		save_opening()
 
 func _select(point: Vector2) -> void:
 	var view: Camera3D = $World/Station/View

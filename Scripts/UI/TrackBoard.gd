@@ -25,14 +25,17 @@ func _draw() -> void:
 	var position_ratio := 0.0
 	var lane := station_code
 	var outer_text := "OUTER"
+	var exit_text := "EXIT"
 	var color := TSWTheme.AMBER
 	if train:
 		if train.approach_lane:
-			outer_text = "OUTER %d" % train.approach_lane
+			outer_text = TrainController.outer_label(train.approach_lane, true).to_upper()
+		if train.exit_lane:
+			exit_text = TrainController.exit_label(train.exit_lane).to_upper()
 		if train.platform:
 			lane += " P%d" % train.platform
 		elif train.required:
-			lane = "REQ P%d" % train.required
+			lane = "NON-STOP" if train.auto_pass() else "VIA P%d" % train.required
 		match train.state:
 			TrainController.State.APPROACH:
 				position_ratio = 0.5 * clampf(1.0-train.route_distance(train.timer)/minf(-1.0,train.start_distance),0.0,1.0)
@@ -67,17 +70,18 @@ func _draw() -> void:
 		draw_rect(Rect2(Vector2(x - 1.5, y - 1.5), Vector2(3.0, 3.0)), TSWTheme.INK)
 	# Entry & Exit aspect lamps with subtle halo.
 	if train and train.platform:
-		var ec := TSWTheme.GREEN if train.entry_green else TSWTheme.RED
+		var ec := TSWTheme.GREEN if train.entry_aspect() else TSWTheme.RED
 		var xc := TSWTheme.GREEN if train.green else TSWTheme.RED
 		draw_circle(Vector2(left + 18.0, y), 6.0, Color(ec.r, ec.g, ec.b, 0.22))
 		draw_circle(Vector2(left + 18.0, y), 3.2, ec)
 		draw_circle(Vector2(right - 18.0, y), 6.0, Color(xc.r, xc.g, xc.b, 0.22))
 		draw_circle(Vector2(right - 18.0, y), 3.2, xc)
 
-	var labels: Array[String] = [outer_text, lane, "EXIT"]
+	var labels: Array[String] = [outer_text, lane, exit_text]
 	for i in 3:
-		var x := lerpf(left, right, i * 0.5)
-		draw_string(mono, Vector2(x - 46.0, 32.5), labels[i], HORIZONTAL_ALIGNMENT_CENTER, 92.0, 9, TSWTheme.TEXT_MUTED)
+		var width := minf(92.0, size.x / 3.0)
+		var x := lerpf(0.0, size.x - width, i * 0.5)
+		draw_string(mono, Vector2(x, 32.5), labels[i], HORIZONTAL_ALIGNMENT_CENTER, width, 9, TSWTheme.TEXT_MUTED)
 
 	if train and train.state in [TrainController.State.UNLOAD, TrainController.State.BOARD]:
 		var center := Vector2(mid, y)

@@ -5,6 +5,8 @@ extends Node3D
 var packed := {}
 var coaches: Array[Node3D] = []
 var rail_distance := 0.0
+var direction := 1
+var exit_path: Curve3D
 var centers: Array[float] = []
 var wheelbases: Array[float] = []
 var spans: Array[float] = []
@@ -14,6 +16,8 @@ var door_material := SURFACES.enamel(Color("101922"))
 var edge_material := SURFACES.enamel(Color("e8b04a"))
 
 func build(service) -> void:
+	direction = service.direction
+	set_meta("direction",direction)
 	var count := int(service.spec.cars)
 	var unit: String = service.spec.model
 	var kind: String = service.kind
@@ -49,17 +53,18 @@ func build(service) -> void:
 			mesh = car.find_children("*","MeshInstance3D",true,false)[0] as MeshInstance3D
 		mesh.material_override = livery
 		var box := mesh.get_aabb()
-		var direction := -1 if multiple and last else 1
+		var facing := -1 if multiple and last else 1
 		var scale_x := (span-0.025)/box.size.x
 		var center := remaining-span*0.5
 		centers.append(center)
-		coach.position.z = center
+		coach.position.z = direction*center
+		coach.rotation.y = PI if direction<0 else 0.0
 		_collider(coach,service,span)
-		car.rotation.y = -direction*PI/2
+		car.rotation.y = -facing*PI/2
 		car.scale = Vector3(scale_x,1,1)
-		car.position = Vector3(0,0.47-box.position.y,-direction*box.get_center().x*scale_x)
+		car.position = Vector3(0,0.47-box.position.y,-facing*box.get_center().x*scale_x)
 		if multiple or (not first and unit != "boxn"):
-			_add_doors(coach,unit,first or last,car.position.z,direction*scale_x,box.size.z/2)
+			_add_doors(coach,unit,first or last,car.position.z,facing*scale_x,box.size.z/2)
 		remaining -= span
 	_lamps()
 
@@ -78,16 +83,21 @@ func _collider(coach: Node3D,service,span: float) -> void:
 
 # One translation for the audio/camera root, independent yaw for each rigid
 # vehicle. The two bogie centres ride on the same curve at different distances.
+func _point(path: Curve3D, target: float, distance: float) -> Vector3:
+	var p := RailLayout.point(path if distance<0.0 else exit_path,target,-absf(distance))
+	p.z *= direction if distance<0.0 else -direction
+	return p
+
 func ride(path: Curve3D, target: float, distance: float) -> void:
 	rail_distance = distance
-	position = RailLayout.point(path,target,distance)
-	if not path:
+	position = _point(path,target,distance)
+	if not path and not exit_path:
 		return
 	for i in coaches.size():
 		var center := distance+centers[i]
 		var half_base := wheelbases[i]*0.5
-		var front := RailLayout.point(path,target,center+half_base)
-		var rear := RailLayout.point(path,target,center-half_base)
+		var front := _point(path,target,center+half_base)
+		var rear := _point(path,target,center-half_base)
 		var axis := front-rear
 		var yaw := atan2(axis.x,axis.z)
 		coaches[i].transform = Transform3D(Basis(Vector3.UP,yaw),(front+rear)*0.5-position)
@@ -129,7 +139,7 @@ func _add_doors(coach: Node3D, unit: String, cab: bool, center: float, factor: f
 		aperture.position = Vector3(0,2.64,center+z*factor)
 		aperture.set_meta("offset",minf(1.78,width+0.015))
 		aperture.visible = false
-		aperture.set_meta("berth_z",coach.position.z+aperture.position.z)
+		aperture.set_meta("berth_z",coach.position.z+direction*aperture.position.z)
 		coach.add_child(aperture)
 		doors.append(aperture)
 		for side in [0,-1,1]:
@@ -144,5 +154,5 @@ func _add_doors(coach: Node3D, unit: String, cab: bool, center: float, factor: f
 func open_doors(platform: int, amount: float) -> void:
 	for aperture in doors:
 		aperture.visible = amount > 0
-		aperture.position.x = float(aperture.get_meta("offset")) * RailLayout.side(platform)
+		aperture.position.x = float(aperture.get_meta("offset")) * direction * RailLayout.side(platform)
 		aperture.scale.z = maxf(0.001,smoothstep(0,1,amount))

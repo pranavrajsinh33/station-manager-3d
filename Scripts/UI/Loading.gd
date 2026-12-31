@@ -4,6 +4,8 @@ extends ColorRect
 const GAME_SCRIPT := preload("res://Scripts/Core/GameManager.gd")
 const HUD_SCRIPT := preload("res://Scripts/UI/SafeArea.gd")
 const STATION_SCRIPT := preload("res://Scripts/Station/Station.gd")
+const CAMERA_SCRIPT := preload("res://Scripts/Camera/TouchCamera.gd")
+const GRAPHICS_SCRIPT := preload("res://Scripts/Core/Graphics.gd")
 const SCENE := "res://Scenes/Station.tscn"
 var progress := []
 

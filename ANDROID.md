@@ -43,6 +43,6 @@ Import production meshes with non-overlapping UV2, set GI Mode to Static and add
 - Inspect safe margins on both landscape orientations, gesture and three-button navigation, cutouts and after edge swipes.
 - Profile overlapping arrivals with the platform boards, door animations and passenger crowds visible. Record frame pacing, memory, temperature and battery impact on 3–4 GB Android 9 hardware.
 - Hold the height buttons while panning, change tilt near platform level, reset, then resume a saved free view. Compare rain on and off with the Ambience slider muted and restored.
-- Exercise each train type, the chase camera, platform reservations, the boarding countdown, manual entry and exit clearance and the day report.
-- Resume with a train waiting on red, during boarding and after midnight. Confirm saved routes, signals and preferences.
+- Exercise each train type, the chase camera, platform reservations, the boarding countdown, manual entry and exit clearance and the interlocking panel.
+- Resume with a train waiting on red, during boarding and across midnight. Confirm saved routes, signals and preferences.
 - Check all four audio sliders, PA ducking, volume variation, silent mode and haptics. Keep the signing key and backup separate from the release artifact.

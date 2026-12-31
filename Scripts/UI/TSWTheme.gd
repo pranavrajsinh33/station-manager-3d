@@ -29,6 +29,9 @@ const TEXT_MUTED := Color("8d9bab")
 const TEXT_DIM := Color("5a6778")
 const INK := Color("0a0e13")
 
+# Reserve red and green for signal aspects and operational warnings.
+const PRIORITY := [TEXT, Color("ffda59"), Color("ff995c"), Color("dc9aff"), Color("80baff"), Color("64e4db"), Color("b2bac5")]
+
 static var _fonts := {}
 
 static func _load_font(filename: String) -> Font:

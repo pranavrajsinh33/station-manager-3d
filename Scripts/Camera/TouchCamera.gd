@@ -19,7 +19,7 @@ const POSE_SMOOTH := 16.0
 const ZOOM_SMOOTH := 16.0
 const PAN_DAMPING := 9.5
 const MAX_INERTIA_SPEED := 190.0
-const PRESETS := ["overview", "hall", "top", "approach", "panorama", "river"]
+const PRESETS := ["overview", "hall", "top", "approach", "south", "panorama", "river"]
 
 var tracking: Node3D
 var nose := 0.0
@@ -34,7 +34,7 @@ var input_enabled := true
 
 const FLOOR_HEIGHT := 1.85
 const CEILING_HEIGHT := 165.0
-const FOLLOW_MAX_Z := 162.0
+const FOLLOW_MAX_Z := 357.0
 var _lift_input := 0
 var _free_height := false
 var _height_offset := 0.0
@@ -150,6 +150,11 @@ func set_preset(preset_name: String, immediate := false) -> void:
 		"approach":
 			_target_focus = Vector3(0.0, 1.5, -178.0)
 			_target_yaw = 0.0
+			_target_tilt = 0.68
+			_target_distance = 122.0
+		"south":
+			_target_focus = Vector3(0.0,1.5,178.0)
+			_target_yaw = PI
 			_target_tilt = 0.68
 			_target_distance = 122.0
 		"river":
@@ -279,7 +284,7 @@ func follow(train: Node3D, length_m: float = 100.0) -> void:
 	var lane := int(lane_val) if lane_val != null else 1
 	_target_distance = clampf(14.5 + length_m * 0.035, 16.0, 22.0)
 	_target_tilt = 0.34
-	_target_yaw = -0.59 * RailLayout.side(lane)
+	_target_yaw = -0.59 * RailLayout.side(lane) + (PI if int(train.get_meta("direction",1))<0 else 0.0)
 	_set_preset_state("follow")
 	if changed_target:
 		follow_changed.emit(true, tracking)
@@ -546,7 +551,7 @@ func _process(delta: float) -> void:
 		if not is_instance_valid(tracking):
 			_out_of_bounds_grace = false
 			reset(false)
-		elif (tracking.position.z - nose) > 186.0:
+		elif tracking.position.z*int(tracking.get_meta("direction",1))-nose > 328.0:
 			# Train has entered the exit tunnel; smoothly return to station overview
 			# so the camera never leaves the playable area.
 			_out_of_bounds_grace = false

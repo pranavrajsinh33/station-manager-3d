@@ -11,6 +11,7 @@ var timetable_speed: Button
 var scroll := ScrollContainer.new()
 var notice: Label
 var backdrop: StyleBoxFlat
+var lesson_targets := {}
 
 func setup(ui, manager) -> void:
 	hud = ui
@@ -62,7 +63,8 @@ func setup(ui, manager) -> void:
 func open(name_of_page: String) -> void:
 	if not visible:
 		previous_speed = game.speed
-	game.set_speed(0)
+	if name_of_page != "Interlocking":
+		game.set_speed(0)
 	var cam = game.get_node_or_null("CameraControl")
 	if cam:
 		cam.cancel()
@@ -75,18 +77,16 @@ func open(name_of_page: String) -> void:
 	create_tween().tween_property(self, "modulate:a", 1.0, 0.14)
 
 func _toggle_clock() -> void:
-	if page != "Timetable" or game.cycle.minute == DayCycleManager.CLOSE:
+	if page not in ["Timetable","Interlocking"]:
 		return
 	game.set_speed(1 if game.speed == 0 else 0)
+	previous_speed = game.speed
 	timetable_speed.text = "PAUSE" if game.speed else "RUN 1×"
 
 func close() -> void:
 	if not game.started:
 		game.save()
 		open("Welcome")
-		return
-	if game.cycle.minute == DayCycleManager.CLOSE:
-		open("Report")
 		return
 	var vp := get_viewport()
 	if vp:
@@ -141,13 +141,14 @@ func _button(row: Control, text: String, callback: Callable, enabled := true, bg
 	return b
 
 func refresh() -> void:
+	lesson_targets.clear()
 	for item in stack.get_children():
 		stack.remove_child(item)
 		item.queue_free()
 	title.text = "%s  /  %s" % [game.station.code, page.to_upper()]
-	timetable_speed.visible = page == "Timetable"
+	timetable_speed.visible = page in ["Timetable","Interlocking"]
 	timetable_speed.text = "PAUSE" if game.speed else "RUN 1×"
-	close_button.visible = page not in ["Welcome", "Report"]
+	close_button.visible = page != "Welcome"
 	backdrop.bg_color = TSWTheme.BG_WELCOME if page == "Welcome" else TSWTheme.BG_MODAL
 	notice.text = "DAY %d   •   %d WAITING   •   %d ON TIME" % [game.cycle.day, game.rail.outer_backlog, game.rail.punctual]
 	match page:
@@ -160,15 +161,25 @@ func refresh() -> void:
 			accent_rule.custom_minimum_size = Vector2(180, 3)
 			accent_rule.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 			stack.add_child(accent_rule)
-			_line("Reserve a platform, clear Entry, then clear Exit once boarding completes. For non-stop through services, clear Exit first.", TSWTheme.TEXT_MUTED, 15, TSWTheme.ui_regular())
-			var row := _card_row("DAY %d  •  %s  •  %d RUNNING LINES" % [game.cycle.day, game.cycle.clock_text(), game.rail.tracks.size()], TSWTheme.TEXT, TSWTheme.CYAN)
-			var start_btn := _button(row, "CONTINUE" if game.career.data.stations.has(game.station.key) else "START SHIFT", _play, true, TSWTheme.CYAN, TSWTheme.CYAN_SOFT)
-			start_btn.add_theme_color_override("font_color", TSWTheme.INK)
+			_line("On the main desk, choose a platform for non-stop passenger trains. In Interlocking, clear Exit then Entry for through trains. For stops, clear Entry and then Exit after boarding.", TSWTheme.TEXT_MUTED, 15, TSWTheme.ui_regular())
+			var unlocked: bool = game.tutorial_complete()
+			var summary := "DAY %d  •  %d WAITING  •  %d RUNNING LINES" % [game.cycle.day, game.rail.outer_backlog, game.rail.tracks.size()]
+			var row := _card_row(summary if unlocked else "FIRST VISIT  •  Complete the tutorial to unlock operations", TSWTheme.TEXT, TSWTheme.CYAN)
+			if unlocked:
+				var start_btn := _button(row, "CONTINUE" if game.career.data.stations.has(game.station.key) else "START OPERATIONS", _play, true, TSWTheme.CYAN, TSWTheme.CYAN_SOFT)
+				start_btn.add_theme_color_override("font_color", TSWTheme.INK)
+			var tutorial_btn := _button(row, "TUTORIAL", game.launch_tutorial, true, TSWTheme.BG_CARD if unlocked else TSWTheme.GOLD, TSWTheme.GOLD)
+			tutorial_btn.add_theme_color_override("font_color", TSWTheme.GOLD if unlocked else TSWTheme.INK)
 			_button(row, "SETTINGS", open.bind("Settings"))
 			_quality_picker()
-			if game.cycle.day == 1:
+			if game.cycle.day == 1 and game.tutorial_complete() and not game.training:
 				_guide_switch()
 			_line("TOUCH: Drag pan · Pinch zoom · Two-finger twist/tilt\nDESKTOP: Left-drag/WASD pan · Right-drag/Q-E orbit · Wheel zoom · R/F height · 1–8 platforms · V presets · 0 reset", TSWTheme.TEXT_DIM, 12, TSWTheme.mono_regular())
+		"Interlocking":
+			var diagram := preload("res://Scripts/UI/Interlocking.gd").new()
+			stack.add_child(diagram)
+			diagram.setup(self)
+			lesson_targets.diagram = diagram
 		"Lines":
 			var rail: TimetableManager = game.rail
 			_line("AHMEDABAD  •  EIGHT RUNNING LINES", TSWTheme.CYAN_SOFT, 12, TSWTheme.mono_bold())
@@ -206,6 +217,8 @@ func refresh() -> void:
 				var accepts_list: Array = info.get("accepts", [])
 				var accepts_tag := "ALL" if accepts_list.size() >= 4 else "LOCAL/FRT"
 				var line := _card_row("PF %02d  •  %dm (%s)   /   %s" % [id, int(info.length_m), accepts_tag, state], row_color, accent)
+				if id == 1:
+					lesson_targets.platform_one = line
 				if train:
 					_signals(line, train)
 					_button(line, "SELECT", _select_train.bind(train))
@@ -215,16 +228,19 @@ func refresh() -> void:
 					_button(line, btn_label, _route.bind(selected, id), rail.available(selected, id), TSWTheme.GREEN_DARK, TSWTheme.GREEN)
 				_button(line, "CAM", _focus_line.bind(id), true, Color("141a22"))
 		"Log":
+			lesson_targets.results = _line("%d services   •   %d on time   •   Passes %d   •   Peak %d" % [game.rail.total,game.rail.punctual,game.rail.overtakes,game.rail.max_concurrent_seen],TSWTheme.CYAN_SOFT,13)
 			for message in game.rail.history:
 				_line(message, TSWTheme.TEXT_MUTED, 12, TSWTheme.mono_regular())
 		"Timetable":
 			var timetable := preload("res://Scripts/UI/TimetableView.gd").new()
 			stack.add_child(timetable)
 			timetable.setup(self)
+			lesson_targets.timetable = timetable.active_list
 		"Settings":
 			_line("AUDIO MIX", TSWTheme.CYAN_SOFT, 11, TSWTheme.mono_bold())
 			for key in ["Master", "Music", "SFX", "Ambience"]:
 				var row := _card_row(key.to_upper(), TSWTheme.TEXT, TSWTheme.BORDER)
+				lesson_targets[key] = row
 				var slider := HSlider.new()
 				slider.custom_minimum_size = Vector2(300, 32)
 				slider.max_value = 1
@@ -237,87 +253,19 @@ func refresh() -> void:
 			var toggles := {"rain": "RAIN & WET SURFACES", "shadows": "SUN SHADOWS", "battery": "BATTERY SAVER • 30 FPS", "haptics": "HAPTICS"}
 			for key in toggles:
 				var row := _card_row(toggles[key], TSWTheme.TEXT, TSWTheme.BORDER)
+				lesson_targets[key] = row
 				var on: bool = bool(game.settings[key])
 				var tbtn := _button(row, "ON" if on else "OFF", _toggle.bind(key), true, TSWTheme.GREEN_DARK if on else Color("161d26"), TSWTheme.GREEN if on else TSWTheme.BORDER)
 				tbtn.add_theme_color_override("font_color", TSWTheme.GREEN if on else TSWTheme.TEXT_MUTED)
-			if game.cycle.day == 1:
+			if game.cycle.day == 1 and game.tutorial_complete() and not game.training:
 				_guide_switch()
 			_line("CONTROLS: Drag/WASD pan · Wheel/Pinch/+/- zoom · Right-drag/Q-E orbit · Z-X tilt · R/F height · 1–8 PF · V presets · 0/Home reset · Esc unfollow", TSWTheme.TEXT_DIM, 11, TSWTheme.mono_regular())
-			if game.started:
-				_button(stack, "RESTART THIS SHIFT…", open.bind("Restart"), true, TSWTheme.RED_DARK, TSWTheme.RED)
-		"Restart":
-			_line("Reset this shift and return all signals to red?", TSWTheme.TEXT, 16, TSWTheme.ui_medium())
-			_button(stack, "CONFIRM RESTART", game.restart_shift, true, TSWTheme.RED_DARK, TSWTheme.RED)
-		"Report":
-			_report()
-
-func _report() -> void:
-	var rail: TimetableManager = game.rail
-	var late := 0
-	var unfinished := 0
-	var through := 0
-	var worst := 0
-	var worst_id := ""
-	for result in rail.results:
-		if not result.served:
-			unfinished += 1
-		else:
-			if result.through:
-				through += 1
-			if int(result.late) > 0:
-				late += 1
-			if int(result.late) > worst:
-				worst = int(result.late)
-				worst_id = result.id
-	var rate := roundi(100.0 * rail.punctual / maxi(1, rail.total))
-	var heading := _card_row("AHMEDABAD  /  DAY %d  •  %d%% ON TIME" % [game.cycle.day, rate], TSWTheme.TEXT, TSWTheme.AMBER)
-	var next_btn := _button(heading, "NEXT SHIFT", _next_day, true, TSWTheme.AMBER, TSWTheme.GOLD)
-	next_btn.add_theme_color_override("font_color", TSWTheme.INK)
-	notice.text = "%d SCHEDULED  •  PEAK %d ACTIVE" % [rail.data.schedule.size(), rail.max_concurrent_seen]
-	if rail.results.size() != rail.total:
-		_line(rail.summary, TSWTheme.TEXT, 14)
-		_line("Service details are available only for the part of this shift played after the update.", hud.MUTED, 12)
-	else:
-		var metrics := HBoxContainer.new()
-		metrics.add_theme_constant_override("separation", 6)
-		stack.add_child(metrics)
-		_metric(metrics, "ON TIME", rail.punctual, TSWTheme.GREEN)
-		_metric(metrics, "LATE", late, TSWTheme.AMBER)
-		_metric(metrics, "UNFINISHED", unfinished, TSWTheme.RED)
-		_metric(metrics, "THROUGH", through, TSWTheme.CYAN_SOFT)
-		if worst > 0:
-			_line("LONGEST DELAY  •  %s finished %ds late" % [worst_id, worst], TSWTheme.AMBER, 12, TSWTheme.mono_bold())
-	_line("SERVICE RECORD  /  STATION TIME", TSWTheme.CYAN_SOFT, 11, TSWTheme.mono_bold())
-	for result in rail.results:
-		var lane := "PF %02d" % int(result.platform) if result.platform else "OUTER"
-		var outcome := String(result.outcome).to_upper()
-		if not result.served:
-			outcome += " • " + String(result.state).to_upper()
-		var color: Color = TSWTheme.RED if not result.served else (TSWTheme.AMBER if result.late else TSWTheme.GREEN)
-		var line := _card_row("%s   %s   %s  ›  %s" % [result.clock, result.id, lane, result.destination.to_upper()], TSWTheme.TEXT, color)
-		hud._mono(line, outcome, color, 11, true)
-
-func _metric(parent: Control, caption: String, value: int, tint: Color) -> void:
-	var tile := PanelContainer.new()
-	tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var style := TSWTheme.box(TSWTheme.BG_CARD, tint, 2, 1, 0, tint, 3)
-	style.content_margin_left = 10
-	style.content_margin_right = 10
-	style.content_margin_top = 8
-	style.content_margin_bottom = 8
-	tile.add_theme_stylebox_override("panel", style)
-	parent.add_child(tile)
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 2)
-	tile.add_child(col)
-	hud._mono(col, caption, hud.MUTED, 10, true)
-	hud._mono(col, str(value), tint, 26, true)
 
 func _signals(row: Control, t: TrainController) -> void:
 	for outbound in [false, true]:
-		var green := t.green if outbound else t.entry_green
+		var green := t.green if outbound else t.entry_aspect()
 		var enabled := t.can_clear_exit() if outbound else t.can_clear_entry()
-		var caption := ("EXIT" if outbound else "ENTRY %d" % t.approach_lane) + (" ●" if green else " ○")
+		var caption := ("EXIT" if outbound else "ENTRY • " + TrainController.outer_label(t.approach_lane, true)) + (" ●" if green else " ○")
 		var b := _button(row, caption, _signal_press.bind(t, outbound), enabled)
 		var style: StyleBoxFlat = TSWTheme.box(TSWTheme.GREEN_DARK if green else TSWTheme.RED_DARK, TSWTheme.GREEN if green else TSWTheme.RED, 2, 1)
 		for state in ["disabled", "normal", "hover"]:
@@ -330,6 +278,8 @@ func _signal_press(t: TrainController, outbound: bool) -> void:
 	refresh()
 
 func _play() -> void:
+	if not game.tutorial_complete() or game.training:
+		return
 	hide()
 	hud.column.show()
 	game.start()
@@ -365,6 +315,7 @@ func _volume(value: float, key: String) -> void:
 
 func _quality_picker() -> void:
 	var graphics := _card_row("QUALITY PRESET", TSWTheme.TEXT, TSWTheme.CYAN)
+	lesson_targets.quality = graphics
 	for i in 3:
 		var active: bool = int(game.settings.quality) == i
 		var qbtn := _button(graphics, ["LOW", "MED", "HIGH"][i], _quality.bind(i), not active, TSWTheme.CYAN if active else Color("161d26"), TSWTheme.CYAN if active else TSWTheme.BORDER)
@@ -372,7 +323,7 @@ func _quality_picker() -> void:
 			qbtn.add_theme_color_override("font_disabled_color", TSWTheme.INK)
 
 func _guide_switch() -> void:
-	var row := _card_row("FIRST SHIFT  •  DISPATCH GUIDE", TSWTheme.TEXT, TSWTheme.AMBER)
+	var row := _card_row("FIRST DAY  •  DISPATCH GUIDE", TSWTheme.TEXT, TSWTheme.AMBER)
 	var enabled: bool = game.settings.dispatch_guide
 	_button(row, "ON" if enabled else "OFF", _toggle_guide, true, TSWTheme.GREEN_DARK if enabled else TSWTheme.BG_MODAL, TSWTheme.GREEN if enabled else TSWTheme.BORDER)
 
@@ -393,8 +344,3 @@ func _toggle(key: String) -> void:
 	game.settings[key] = not game.settings[key]
 	game.apply_graphics()
 	refresh()
-
-func _next_day() -> void:
-	hide()
-	hud.column.show()
-	game.next_shift()

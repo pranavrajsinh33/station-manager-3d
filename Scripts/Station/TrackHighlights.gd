@@ -4,7 +4,7 @@ extends Node3D
 # translucent meshes (safe and fast on GL Compatibility / mobile).
 const S := TrainController.State
 const STRIP_Y := 0.43
-const STRIP_END := 190.0
+const STRIP_END := -RailLayout.OUTER
 const STRIP_WIDTH := 1.45
 
 var _strips := {}
@@ -54,9 +54,12 @@ func _trace(strip: MeshInstance3D, lane: int, train: TrainController) -> void:
 	var source := 0
 	if train and (train.state == S.OUTER or train.occupies_junction()):
 		source = train.approach_lane
-	if strip.get_meta("source",-1) == source:
+	var direction := train.direction if train else 1
+	var departure := train.exit_lane if train else 0
+	var key := direction*(100+source*10+departure)
+	if strip.get_meta("source",0)==key:
 		return
-	strip.set_meta("source",source)
+	strip.set_meta("source",key)
 	var points := PackedVector3Array()
 	var x := RailLayout.rail(lane)
 	if source>0:
@@ -68,7 +71,18 @@ func _trace(strip: MeshInstance3D, lane: int, train: TrainController) -> void:
 			points.append(Vector3(x,STRIP_Y,RailLayout.SOUTH))
 	else:
 		points.append(Vector3(x,STRIP_Y,RailLayout.SOUTH))
-	points.append(Vector3(x,STRIP_Y,STRIP_END))
+	if train and train.model.exit_path:
+		var path := train.model.exit_path
+		for i in range(path.point_count-1,-1,-1):
+			var p := path.get_point_position(i)
+			points.append(Vector3(p.x,STRIP_Y,-p.z))
+	if departure>0:
+		points.append(Vector3(RailLayout.rail(departure),STRIP_Y,STRIP_END))
+	else:
+		points.append(Vector3(x,STRIP_Y,-RailLayout.SOUTH))
+	if direction<0:
+		for i in points.size():
+			points[i] = Vector3(points[i].x,STRIP_Y,-points[i].z)
 	var vertices := PackedVector3Array()
 	for i in points.size():
 		var tangent := points[mini(i+1,points.size()-1)]-points[maxi(i-1,0)]
@@ -126,7 +140,11 @@ func sync(rail: TimetableManager) -> void:
 		var alpha := 0.24
 		var speed := 2.4
 
-		if delayed:
+		if occ.held_for_pass and occ.state==S.READY:
+			color = TSWTheme.AMBER
+			show_beacon = true
+			label_text = "HOLD • "+occ.id
+		elif delayed:
 			color = TSWTheme.RED
 			alpha = 0.36
 			speed = 5.2
@@ -143,7 +161,7 @@ func sync(rail: TimetableManager) -> void:
 			alpha = 0.30
 			speed = 3.4
 			show_beacon = true
-			label_text = "%s • %s" % [occ.id,occ.inbound_label()]
+			label_text = "%s • %s" % [occ.id,occ.inbound_label(true)]
 		elif occ.state in [S.UNLOAD, S.BOARD]:
 			color = TSWTheme.AMBER
 			alpha = 0.16
@@ -165,7 +183,7 @@ func sync(rail: TimetableManager) -> void:
 		st.pulse_speed = speed
 		if occ.state == S.OUTER and is_instance_valid(occ.model):
 			target_z = occ.model.cab_position().z
-		st.base_z = clampf(target_z, RailLayout.PORTAL, 145.0)
+		st.base_z = clampf(target_z, RailLayout.PORTAL, -RailLayout.PORTAL)
 		st.base_y = 7.4
 		beacon.visible = show_beacon
 		if show_beacon:
