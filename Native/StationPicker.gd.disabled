@@ -1,0 +1,121 @@
+extends PanelContainer
+
+const ZONES := {
+	"West":["surat","mumbai","pune","ahmedabad","nagpur"],
+	"North":["jodhpur","dehradun","delhi","amritsar","jaipur","lucknow","varanasi"],
+	"South":["mysuru","madurai","chennai","bengaluru","kochi","secunderabad"],
+	"East":["patna","bhubaneswar","howrah","guwahati"],
+	"Central":["indore","bhopal","riverside"]
+}
+var hud
+var game
+var resume_speed := 0
+var chosen := ""
+var launch: Button
+var caption: Label
+var cards := {}
+var filters := {}
+var scroll := ScrollContainer.new()
+var route: Label
+var service: Label
+
+func setup(ui, manager) -> void:
+	hud = ui
+	game = manager
+	add_theme_stylebox_override("panel",ui._style(Color("08161afb")))
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation",8)
+	add_child(stack)
+	var top := HBoxContainer.new()
+	stack.add_child(top)
+	var heading: Label = ui._text(top,"STATION DIRECTORY",ui.GOLD,23)
+	ui._stretch(heading)
+	ui._text(top,"%02d   STATIONS     /     INDIA" % game.definitions.size(),ui.MUTED,13)
+	ui._button(top,"Back",close)
+	var tabs := HBoxContainer.new()
+	stack.add_child(tabs)
+	for area in ["All"] + ZONES.keys():
+		var button: Button = ui._button(tabs,area,_filter.bind(area))
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		filters[area] = button
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	stack.add_child(scroll)
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation",8)
+	grid.add_theme_constant_override("v_separation",8)
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(grid)
+	for key in game.definitions:
+		var entry: Dictionary = game.definitions[key]
+		var b: Button = ui._button(grid,"",_choose.bind(key))
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.custom_minimum_size.y = 79
+		b.text = "%s    %s\n%s    /    %d m + %d m" % [entry.code,entry.name,entry.coach.capitalize(),entry.platforms[0].length_m,entry.platforms[1].length_m]
+		b.add_theme_font_size_override("font_size",15)
+		b.clip_text = true
+		cards[key] = b
+	stack.add_child(HSeparator.new())
+	route = ui._text(stack,"",ui.GOLD,17)
+	service = ui._text(stack,"",ui.WHITE,14)
+	var footer := HBoxContainer.new()
+	stack.add_child(footer)
+	caption = ui._text(footer,"",ui.MUTED,15)
+	ui._stretch(caption)
+	launch = ui._button(footer,"Start here",_start)
+	launch.add_theme_stylebox_override("normal",ui._style(Color("007960")))
+	hide()
+
+func open() -> void:
+	resume_speed = game.speed
+	game.set_speed(0)
+	game.get_node("CameraControl").cancel()
+	hud.column.hide()
+	_choose(game.station.key)
+	_filter("All")
+	show()
+	scroll.call_deferred("ensure_control_visible",cards[chosen])
+
+func close() -> void:
+	hide()
+	hud.column.show()
+	game.set_speed(resume_speed)
+
+func _filter(area: String) -> void:
+	for tab in filters:
+		var selected: bool = tab == area
+		var color := Color("ffca38") if selected else Color("20333a")
+		filters[tab].add_theme_stylebox_override("normal",hud._style(color))
+		filters[tab].add_theme_color_override("font_color",Color("08161a") if selected else hud.WHITE)
+	for id in cards:
+		cards[id].visible = area == "All" or id in ZONES[area]
+	if area != "All" and chosen not in ZONES[area]:
+		_choose(ZONES[area][0])
+	scroll.scroll_vertical = 0
+
+func _choose(key: String) -> void:
+	chosen = key
+	for id in cards:
+		var color := Color(game.definitions[id].color)
+		var style: StyleBoxFlat = hud._style(Color("ffca38") if id == key else Color("16292f"))
+		style.border_color = color
+		style.border_width_left = 7
+		cards[id].add_theme_stylebox_override("normal",style)
+		cards[id].add_theme_stylebox_override("hover",style)
+		for state in ["font_color","font_hover_color"]:
+			cards[id].add_theme_color_override(state,Color("09171b") if id == key else hud.WHITE)
+	var data: Dictionary = game.definitions[key]
+	route.text = "%s    ›    %s    /    %s    /    %s" % [data.name.to_upper(),data.destinations[0],data.destinations[1],data.destinations[3]]
+	service.text = "%s    •    %s  %s    •    %s Vande Bharat    •    WAG-9 freight" % [
+		"MEMU" if data.local=="memu" else "Suburban EMU",data.engine.to_upper(),data.coach.capitalize(),
+		"Saffron" if data.vande=="orange" else "Blue"]
+	launch.text = "Resume" if key == game.station.key or game.career.data.stations.has(key) else "Start new shift"
+	caption.text = "Current station" if key == game.station.key else "Your shift here will be saved before travelling to %s." % data.name
+
+func _start() -> void:
+	if chosen == game.station.key:
+		close()
+	else:
+		game.call_deferred("change_station",chosen)

@@ -1,0 +1,16 @@
+# Rolling stock effects
+
+`rail_joint.wav` and `door_warning.wav` are original synthesized effects, mono 44.1 kHz 16-bit PCM. The wheel impact uses a noise transient and damped resonances. The door warning uses two short electronic pulses.
+
+# Train Horn SFX Credits
+
+Downloaded from Wikimedia Commons and converted to mono 44.1 kHz 16-bit PCM WAV (trimmed to 2.8s with fade-out):
+
+- `horn_local.wav` — [Makrofon DB Baureihe 628.ogg](https://commons.wikimedia.org/wiki/File:Makrofon_DB_Baureihe_628.ogg) (CC BY-SA 3.0)
+- `horn_express.wav` — [Nathan P5.ogg](https://commons.wikimedia.org/wiki/File:Nathan_P5.ogg) (CC0)
+- `horn_vande.wav` — [AirChime K5LA.ogg](https://commons.wikimedia.org/wiki/File:AirChime_K5LA.ogg) (CC0)
+- `horn_goods.wav` — [Leslie A200-156.ogg](https://commons.wikimedia.org/wiki/File:Leslie_A200-156.ogg) (CC0)
+
+## Track Running Ambience Loop
+
+- `../Ambience/rumble.ogg` — [Train sounds from Rome 02.ogg](https://commons.wikimedia.org/wiki/File:Train_sounds_from_Rome_02.ogg) (CC BY-SA 3.0), trimmed and crossfade-looped to 12.0s mono Ogg Vorbis.

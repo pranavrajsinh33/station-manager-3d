@@ -1,0 +1,5 @@
+[
+ {"title":"Suburban link","kind":"local","minimum":6,"percent":85,"reward":650},
+ {"title":"Express corridor","kind":"express","minimum":4,"percent":80,"reward":850},
+ {"title":"Premium service","kind":"vande","minimum":4,"percent":100,"reward":1200}
+]

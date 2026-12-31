@@ -1,0 +1,116 @@
+{
+  "ahmedabad": {
+    "name": "Ahmedabad",
+    "code": "ADI",
+    "color": "087e82",
+    "style": "arches",
+    "local": "memu",
+    "engine": "wap7",
+    "coach": "tejas",
+    "vande": "vande",
+    "seed": 4883,
+    "starting_cash": 12500,
+    "platforms": [
+      {
+        "id": 1,
+        "length_m": 152,
+        "side": -1,
+        "accepts": [
+          "local",
+          "goods",
+          "vande",
+          "express"
+        ]
+      },
+      {
+        "id": 2,
+        "length_m": 160,
+        "side": 1,
+        "accepts": [
+          "local",
+          "goods",
+          "vande",
+          "express"
+        ]
+      },
+      {
+        "id": 3,
+        "length_m": 160,
+        "side": -1,
+        "accepts": [
+          "local",
+          "goods",
+          "vande",
+          "express"
+        ]
+      },
+      {
+        "id": 4,
+        "length_m": 160,
+        "side": 1,
+        "accepts": [
+          "local",
+          "goods",
+          "vande",
+          "express"
+        ]
+      },
+      {
+        "id": 5,
+        "length_m": 144,
+        "side": -1,
+        "accepts": [
+          "local",
+          "goods",
+          "vande",
+          "express"
+        ]
+      },
+      {
+        "id": 6,
+        "length_m": 144,
+        "side": 1,
+        "accepts": [
+          "local",
+          "goods",
+          "vande",
+          "express"
+        ]
+      },
+      {
+        "id": 7,
+        "length_m": 112,
+        "side": -1,
+        "accepts": [
+          "local",
+          "goods"
+        ]
+      },
+      {
+        "id": 8,
+        "length_m": 112,
+        "side": 1,
+        "accepts": [
+          "local",
+          "goods"
+        ]
+      }
+    ],
+    "camera_bounds": [
+      60,
+      94
+    ],
+    "daily_wages": 300,
+    "daily_utilities": 120,
+    "destinations": [
+      "Nadiad",
+      "Mumbai",
+      "Anand",
+      "Gandhinagar",
+      "Mehsana",
+      "Jaipur",
+      "Mundra",
+      "Surat"
+    ]
+  }
+}

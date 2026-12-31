@@ -1,0 +1,15 @@
+{
+ "bench":["Seating zone",350,"More patience while waiting"],
+ "coffee":["Chai and coffee",600,"Retail sales, especially during rush hour"],
+ "gates":["Contactless gates",950,"Faster ticket scans"],
+ "stairs":["Escalators",1200,"Faster access to the platforms"],
+ "kiosk":["Ticket kiosk",750,"Shorter entry queues"],
+ "boards":["LED wayfinding",700,"Shorter walks and fewer missed connections"],
+ "shop":["Convenience store",1500,"Higher retail spend"],
+ "vending":["Vending machines",500,"More purchases"],
+ "restroom":["Restrooms",850,"Improved comfort"],
+ "lounge":["Passenger lounge",1800,"Comfort and longer patience"],
+ "entry":["Second entrance",1850,"Additional gate capacity"],
+ "generator":["Backup power",1400,"Protect lights and gates from power cuts"],
+ "extension":["Extend platform 1",3200,"160 m berth for express and Vande Bharat"]
+}

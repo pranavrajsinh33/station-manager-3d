@@ -1,0 +1,7 @@
+{
+ "BGM":{"format":"stereo ogg","clips":["day","rush","night"]},
+ "Ambience":{"format":"stereo ogg","clips":["crowd","rain","traffic"]},
+ "Spatial":{"format":"mono ogg","clips":["rumble"]},
+ "SFX":{"format":"mono wav","clips":["horn","horn_local","horn_express","horn_vande","horn_goods","brake","door_warning","door","rail_joint","pa","click","alert","scan","purchase","repair","sweep","whoosh","complete"]},
+ "OptionalVoice":{"format":"mono wav","clips":["change","express","delay"]}
+}
