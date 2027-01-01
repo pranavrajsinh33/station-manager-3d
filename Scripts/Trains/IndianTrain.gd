@@ -171,18 +171,19 @@ func _lamps() -> void:
 	upper_lamp.position = Vector3(0.0, 2.72, head_z)
 	lead.add_child(upper_lamp)
 
-	_head_spot = SpotLight3D.new()
-	_head_spot.name = "HeadlightBeam"
-	_head_spot.position = Vector3(0.0, 2.72, head_z + 0.15)
-	# Godot SpotLight3D points along -Z; rotate PI on Y to shine along +Z.
-	_head_spot.rotation = Vector3(-0.12, PI, 0.0)
-	_head_spot.light_color = Color("fff0cc")
-	_head_spot.light_energy = 11.0
-	_head_spot.spot_range = 75.0
-	_head_spot.spot_angle = 32.0
-	_head_spot.spot_attenuation = 0.72
-	_head_spot.shadow_enabled = false
-	lead.add_child(_head_spot)
+	if not OS.has_feature("mobile"):
+		_head_spot = SpotLight3D.new()
+		_head_spot.name = "HeadlightBeam"
+		_head_spot.position = Vector3(0.0, 2.72, head_z + 0.15)
+		# Godot SpotLight3D points along -Z; rotate PI on Y to shine along +Z.
+		_head_spot.rotation = Vector3(-0.12, PI, 0.0)
+		_head_spot.light_color = Color("fff0cc")
+		_head_spot.light_energy = 11.0
+		_head_spot.spot_range = 75.0
+		_head_spot.spot_angle = 32.0
+		_head_spot.spot_attenuation = 0.72
+		_head_spot.shadow_enabled = false
+		lead.add_child(_head_spot)
 
 	var cone_shader := Shader.new()
 	cone_shader.code = """
@@ -319,15 +320,16 @@ void fragment(){
 	_tail_halo.position = Vector3(0.0, 2.02, rear_z - 0.22)
 	rear.add_child(_tail_halo)
 
-	_tail_light = OmniLight3D.new()
-	_tail_light.name = "TailLampLight"
-	_tail_light.position = Vector3(0.0, 2.02, rear_z - 0.55)
-	_tail_light.light_color = Color("ff2214")
-	_tail_light.light_energy = 4.2
-	_tail_light.omni_range = 14.0
-	_tail_light.omni_attenuation = 1.0
-	_tail_light.shadow_enabled = false
-	rear.add_child(_tail_light)
+	if not OS.has_feature("mobile"):
+		_tail_light = OmniLight3D.new()
+		_tail_light.name = "TailLampLight"
+		_tail_light.position = Vector3(0.0, 2.02, rear_z - 0.55)
+		_tail_light.light_color = Color("ff2214")
+		_tail_light.light_energy = 4.2
+		_tail_light.omni_range = 14.0
+		_tail_light.omni_attenuation = 1.0
+		_tail_light.shadow_enabled = false
+		rear.add_child(_tail_light)
 	# Randomize starting phase so multiple trains don't blink in unnatural lockstep.
 	_tail_flash_time = randf()
 

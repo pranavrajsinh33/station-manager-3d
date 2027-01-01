@@ -43,8 +43,8 @@ func update_people(rail: TimetableManager, fraction: float, quality: int) -> voi
 	used.fill(0)
 	count = 0
 	visible_load = 0.0
-	limit = [12,24,36][quality]
-	var range_m: float = [48.0,68.0,90.0][quality]
+	limit = [8,14,24][quality]
+	var range_m: float = [42.0,58.0,80.0][quality]
 	for t in rail.active:
 		if not t.platform or t.required or t.kind=="goods" or not is_instance_valid(t.model):
 			continue

@@ -95,15 +95,15 @@ void fragment(){
 		float az=abs(metres.z);
 		float edge_fade=smoothstep(78.0,96.0,az)*(1.0-smoothstep(340.0,368.0,az));
 		float side_fade=1.0-smoothstep(60.0,82.0,abs(metres.x));
-		// Street lamp pools at x=±56 every 38m starting at z=94.
+		// Fast mobile-friendly quadratic lamp pools (no exp() per pixel).
 		float dz_side=abs(mod(az-94.0+19.0,38.0)-19.0);
 		float dx_side=abs(metres.x)-56.0;
-		float side_pool=exp(-(dx_side*dx_side*0.0032+dz_side*dz_side*0.0036));
-		// Overhead gantry pools across tracks every 32m.
+		float sp=max(0.0,1.0-(dx_side*dx_side*0.0020+dz_side*dz_side*0.0023));
+		float side_pool=sp*sp;
 		float dz_gantry=abs(mod(az-101.0+16.0,32.0)-16.0);
 		float dx_lane=abs(mod(metres.x+14.0,28.0)-14.0);
-		float gantry_pool=exp(-(dx_lane*dx_lane*0.0055+dz_gantry*dz_gantry*0.0042));
-		// Soft continuous corridor wash so ground beside the train stays readable.
+		float gp=max(0.0,1.0-(dx_lane*dx_lane*0.0036+dz_gantry*dz_gantry*0.0028));
+		float gantry_pool=gp*gp;
 		float corridor=0.22*(1.0-smoothstep(48.0,78.0,abs(metres.x)));
 		float pool=clamp(side_pool*1.15+gantry_pool*0.85+corridor,0.0,1.6)*edge_fade*side_fade;
 		float reflect_boost=1.0+wet*0.65+(finish==10?0.45:0.0);

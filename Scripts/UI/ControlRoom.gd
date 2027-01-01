@@ -12,6 +12,10 @@ var scroll := ScrollContainer.new()
 var notice: Label
 var backdrop: StyleBoxFlat
 var lesson_targets := {}
+var _sliders: Array[HSlider] = []
+var _touch_index := -1
+var _active_slider: HSlider = null
+var _touch_scrolling := false
 
 func setup(ui, manager) -> void:
 	hud = ui
@@ -74,6 +78,9 @@ func open(name_of_page: String) -> void:
 		cam.cancel()
 	hud.column.hide()
 	page = name_of_page
+	_touch_index = -1
+	_active_slider = null
+	_touch_scrolling = false
 	show()
 	refresh()
 	scroll.scroll_vertical = 0
@@ -98,6 +105,9 @@ func close() -> void:
 		if is_instance_valid(focused):
 			focused.release_focus()
 	hide()
+	_touch_index = -1
+	_active_slider = null
+	_touch_scrolling = false
 	hud.column.show()
 	game.set_speed(previous_speed)
 	game.save()
@@ -144,8 +154,51 @@ func _button(row: Control, text: String, callback: Callable, enabled := true, bg
 	b.add_theme_stylebox_override("hover", TSWTheme.box(bg.lightened(0.12), TSWTheme.CYAN_SOFT, 3, 1))
 	return b
 
+func _input(event: InputEvent) -> void:
+	if not visible:
+		return
+	if event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if touch.pressed and _touch_index == -1:
+			for s in _sliders:
+				if is_instance_valid(s) and s.is_visible_in_tree():
+					var rect := s.get_global_rect().grow_individual(8.0, 10.0, 8.0, 10.0)
+					if rect.has_point(touch.position):
+						_touch_index = touch.index
+						_active_slider = s
+						_touch_scrolling = false
+						_set_slider_at(s, touch.position.x)
+						get_viewport().set_input_as_handled()
+						return
+			if scroll.get_global_rect().has_point(touch.position):
+				_touch_index = touch.index
+				_active_slider = null
+				_touch_scrolling = true
+		elif not touch.pressed and touch.index == _touch_index:
+			_touch_index = -1
+			_active_slider = null
+			_touch_scrolling = false
+	elif event is InputEventScreenDrag:
+		var drag := event as InputEventScreenDrag
+		if drag.index != _touch_index:
+			return
+		if is_instance_valid(_active_slider):
+			_set_slider_at(_active_slider, drag.position.x)
+			get_viewport().set_input_as_handled()
+		elif _touch_scrolling:
+			scroll.scroll_vertical = maxi(0, scroll.scroll_vertical - roundi(drag.relative.y))
+			get_viewport().set_input_as_handled()
+
+func _set_slider_at(slider: HSlider, screen_x: float) -> void:
+	var rect := slider.get_global_rect()
+	var ratio := clampf((screen_x - rect.position.x) / maxf(1.0, rect.size.x), 0.0, 1.0)
+	var target: float = lerpf(slider.min_value, slider.max_value, ratio)
+	slider.value = snappedf(target, slider.step) if slider.step > 0.0 else target
+
 func refresh() -> void:
 	lesson_targets.clear()
+	_sliders.clear()
+	_active_slider = null
 	for item in stack.get_children():
 		stack.remove_child(item)
 		item.queue_free()
@@ -283,12 +336,14 @@ func refresh() -> void:
 				var row := _card_row(key.to_upper(), TSWTheme.TEXT, TSWTheme.BORDER)
 				lesson_targets[key] = row
 				var slider := HSlider.new()
-				slider.custom_minimum_size = Vector2(300, 32)
+				slider.custom_minimum_size = Vector2(260, 42)
+				slider.mouse_filter = Control.MOUSE_FILTER_STOP
 				slider.max_value = 1
 				slider.step = 0.01
 				slider.value = game.settings[key]
 				slider.value_changed.connect(_volume.bind(key))
 				row.add_child(slider)
+				_sliders.append(slider)
 			_line("GRAPHICS", TSWTheme.CYAN_SOFT, 11, TSWTheme.mono_bold())
 			_quality_picker()
 			var toggles := {"train_labels": "FLOATING TRAIN NAMES", "rain": "RAIN & WET SURFACES", "shadows": "SUN SHADOWS", "battery": "BATTERY SAVER • 30 FPS", "haptics": "HAPTICS"}
@@ -322,6 +377,9 @@ func _play() -> void:
 	if not game.tutorial_complete() or game.training:
 		return
 	hide()
+	_touch_index = -1
+	_active_slider = null
+	_touch_scrolling = false
 	hud.column.show()
 	game.start()
 

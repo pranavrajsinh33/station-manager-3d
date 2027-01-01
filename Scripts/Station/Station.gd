@@ -23,8 +23,8 @@ func _sky() -> void:
 	sky_material.shader = preload("res://Shaders/Evening.gdshader")
 	var sky := Sky.new()
 	sky.sky_material = sky_material
-	sky.radiance_size = Sky.RADIANCE_SIZE_128
-	sky.process_mode = Sky.PROCESS_MODE_REALTIME
+	sky.radiance_size = Sky.RADIANCE_SIZE_64 if OS.has_feature("mobile") else Sky.RADIANCE_SIZE_128
+	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 	atmosphere.sky = sky
 	atmosphere.background_mode = Environment.BG_SKY
 	atmosphere.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
@@ -74,62 +74,51 @@ func _build_approach_lamps() -> void:
 			for lx in [-42.0, -14.0, 14.0, 42.0]:
 				_part("jct_frame", Vector3(lx, 7.26, gz), Vector3(3.2, 0.14, 0.42))
 				_part("yard_lamp", Vector3(lx, 7.14, gz), Vector3(2.9, 0.1, 0.34))
-
-func _place_street_lamp_models() -> void:
-	var lamp_path := "res://Models/Traffic/street_lamp_01/street_lamp_01_1k.gltf"
-	if not ResourceLoader.exists(lamp_path):
-		return
-	var packed := load(lamp_path) as PackedScene
-	if not packed:
-		return
-	var holder := Node3D.new()
-	holder.name = "ApproachStreetLamps"
-	add_child(holder)
-	lamp_bulb_mat = StandardMaterial3D.new()
-	lamp_bulb_mat.albedo_color = Color("fff2cf")
-	lamp_bulb_mat.emission_enabled = true
-	lamp_bulb_mat.emission = Color("ffd996")
-	lamp_bulb_mat.emission_energy_multiplier = 0.2
-	lamp_bulb_mat.roughness = 0.2
-	var source := packed.instantiate()
-	for mesh_node in source.find_children("*", "MeshInstance3D", true, false):
-		var mi := mesh_node as MeshInstance3D
-		if not mi or not mi.mesh:
-			continue
-		for s in mi.mesh.get_surface_count():
-			var mat := mi.mesh.surface_get_material(s)
-			if mat and "bulb" in mat.resource_name.to_lower():
-				mi.set_surface_override_material(s, lamp_bulb_mat)
+	# Stylized low-poly heritage Indian railway street lamps batched via MultiMesh
+	# (~60 tris each vs 30,050 tris in street_lamp_01_1k.gltf — 99.8% fewer tris on mobile).
 	for direction in [-1, 1]:
 		for z in range(94, 331, 38):
 			var gz := float(z * direction)
 			for side in [-1, 1]:
-				var inst := source.duplicate() as Node3D
-				inst.position = Vector3(float(side * 56), 0.0, gz)
-				inst.scale = Vector3.ONE * 2.3
-				inst.rotation.y = PI * 0.5 if side < 0 else -PI * 0.5
-				holder.add_child(inst)
-	source.free()
+				var px := float(side * 56)
+				# Stepped cast-iron plinth & collar
+				_part("jct_frame", Vector3(px, 0.32, gz), Vector3(0.72, 0.64, 0.72))
+				_part("jct_frame", Vector3(px, 0.88, gz), Vector3(0.50, 0.50, 0.50))
+				# Tapered mast column + decorative collar ring
+				_part("jct_frame", Vector3(px, 4.35, gz), Vector3(0.24, 6.45, 0.24))
+				_part("jct_steel", Vector3(px, 7.35, gz), Vector3(0.42, 0.18, 0.42))
+				# Swept bracket arm reaching inward toward the track
+				_part("jct_steel", Vector3(px - side * 1.15, 7.82, gz), Vector3(2.45, 0.14, 0.16), side * -0.18)
+				# Lantern hood, rim, and glowing bulb
+				var lx: float = px - float(side) * 2.25
+				_part("jct_frame", Vector3(lx, 8.22, gz), Vector3(0.84, 0.18, 0.62))
+				_part("jct_steel", Vector3(lx, 8.38, gz), Vector3(0.42, 0.14, 0.42))
+				_part("yard_lamp", Vector3(lx, 7.98, gz), Vector3(0.58, 0.32, 0.42))
+
+func _place_street_lamp_models() -> void:
+	# Kept as a no-op: street lamps are now batched in _build_approach_lamps() for smooth mobile FPS.
+	pass
 
 func _install_yard_lights() -> void:
-	# Stay within project.godot's max_renderable_lights=8 (1 sun + 6 yard lights).
 	for light in yard_lights:
 		if is_instance_valid(light):
 			light.queue_free()
 	yard_lights.clear()
+	# Mobile/GLES uses the zero-overhead yard_glow ground shader instead of heavy per-pixel OmniLights.
+	if OS.has_feature("mobile"):
+		return
 	for direction in [-1, 1]:
-		for dist in [125.0, 210.0, 295.0]:
-			var light := OmniLight3D.new()
-			light.name = "YardLight_%s_%d" % ["N" if direction < 0 else "S", int(dist)]
-			light.position = Vector3(0.0, 9.5, direction * dist)
-			light.light_color = Color("ffd89e")
-			light.light_energy = 0.0
-			light.omni_range = 150.0
-			light.omni_attenuation = 0.65
-			light.shadow_enabled = false
-			light.visible = false
-			add_child(light)
-			yard_lights.append(light)
+		var light := OmniLight3D.new()
+		light.name = "YardLight_%s" % ("N" if direction < 0 else "S")
+		light.position = Vector3(0.0, 10.5, direction * 205.0)
+		light.light_color = Color("ffd89e")
+		light.light_energy = 0.0
+		light.omni_range = 190.0
+		light.omni_attenuation = 0.65
+		light.shadow_enabled = false
+		light.visible = false
+		add_child(light)
+		yard_lights.append(light)
 
 func _build_ladder(direction: int) -> void:
 	# Shared segments are drawn once even if several routes use them.
@@ -384,7 +373,8 @@ func update_boards(rail: TimetableManager) -> void:
 
 func set_rain(enabled: bool, quality: int) -> void:
 	rain.configure(enabled,quality)
-	scattering.set_shader_parameter("samples", [4,8,12][quality])
+	scattering.set_shader_parameter("samples", [2,4,8][quality])
+	shafts.set_meta("enabled_quality", quality >= 2 or (quality == 1 and not OS.has_feature("mobile")))
 	for key in ["slab","asphalt","paving","track"]:
 		var group := get_node_or_null("Static_"+key) as MultiMeshInstance3D
 		if group:
@@ -417,7 +407,7 @@ func illuminate(minute: int) -> void:
 		light.visible = night_factor > 0.02
 		light.light_energy = night_factor * 8.0
 	atmosphere.ambient_light_energy = lerpf(1.65,0.62,daylight)
-	shafts.visible = sunlight>0.01
+	shafts.visible = sunlight>0.01 and bool(shafts.get_meta("enabled_quality", true))
 	scattering.set_shader_parameter("sun_dir",direction)
 	scattering.set_shader_parameter("intensity",sunlight*(0.67-daylight*0.47))
 	var tick := floori(minute/3.0)

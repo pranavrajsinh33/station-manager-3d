@@ -1,10 +1,10 @@
 extends Node
 
 const PRESETS := ["Low", "Medium", "High"]
-const MIN_RES := [0.75, 0.75, 0.80]
-const MAX_RES := [0.85, 0.95, 1.0]
-const START_RES := [0.75, 0.9, 1.0]
-const SHADOW_DIST := [0.0, 115.0, 170.0]
+const MIN_RES := [0.55, 0.60, 0.70]
+const MAX_RES := [0.80, 0.90, 1.0]
+const START_RES := [0.65, 0.75, 0.88]
+const SHADOW_DIST := [0.0, 80.0, 140.0]
 
 var quality := 1
 var resolution := 0.9
@@ -26,7 +26,7 @@ func configure(target: SubViewport, light: DirectionalLight3D) -> void:
 
 func apply(index: int) -> void:
 	quality = clampi(index, 0, 2)
-	film.set_shader_parameter("bloom",0.0 if battery else [0.0,0.035,0.055][quality])
+	film.set_shader_parameter("bloom",0.0 if battery else [0.0,0.0,0.04][quality])
 	var max_r := _max_resolution()
 	resolution = clampf(float(START_RES[quality]), float(MIN_RES[quality]), max_r)
 	Engine.max_fps = 30 if battery or quality == 0 else 60
@@ -65,7 +65,7 @@ func _process(delta: float) -> void:
 		return
 	elapsed += delta
 	frames += 1
-	if elapsed < 3.0:
+	if elapsed < 2.0:
 		return
 	var target_fps := float(Engine.max_fps if Engine.max_fps > 0 else 60)
 	var ratio := frames / elapsed / target_fps
