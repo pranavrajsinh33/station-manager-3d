@@ -15,7 +15,9 @@ var upgrade_catalog: Dictionary = JSON.parse_string(FileAccess.get_file_as_strin
 var speed := 0
 var audio := StationAudio.new()
 var career := CareerSave.new()
-var settings := {"exposure":0.58,"Master":0.85,"Music":0.5,"SFX":0.85,"Ambience":0.55,"quality":1,"shadows":true,"battery":false,"rain":false,"haptics":true,"dispatch_guide":true,"train_labels":true}
+var progression := preload("res://Scripts/GameplayLoops/DispatchCareer.gd").new()
+var weather := preload("res://Scripts/Station/SeasonalWeather.gd").new()
+var settings := {"weather":"Automatic","lightning":false,"exposure":0.58,"Master":0.85,"Music":0.5,"SFX":0.85,"Ambience":0.55,"quality":1,"shadows":true,"battery":false,"haptics":true,"dispatch_guide":true,"train_labels":true}
 var started := false
 var training := false
 var lesson_until := 0.0
@@ -36,13 +38,15 @@ func _ready() -> void:
 		get_tree().remove_meta("adi_tutorial")
 	definitions = JSON.parse_string(FileAccess.get_file_as_string("res://Data/stations.json"))
 	settings.merge(career.data.settings,true)
+	if settings.get("rain",false) and not career.data.settings.has("weather"):
+		settings.weather = "Monsoon rain"
+	settings.erase("rain")
 	station = definitions[station_key]
 	station.key = station_key
 	economy = EconomyManager.new(int(station.get("starting_cash", 12500)))
 	contracts.begin(cycle.day)
 	update_comfort_rating()
 	$World/Station.construct(station)
-	cycle.minute_changed.connect($World/Station.illuminate)
 	cycle.minute_changed.connect(_on_minute_changed)
 	$World/Station.illuminate(cycle.minute)
 	$CameraControl.configure($World/Station/View, station.camera_bounds)
@@ -52,6 +56,7 @@ func _ready() -> void:
 	add_child(audio)
 	audio.setup($World/Station,settings)
 	rail.configure(self,$World/Station)
+	apply_weather()
 	if not training and career.data.stations.has(station_key):
 		career.restore(self)
 	$World/Station.illuminate(cycle.minute)
@@ -83,9 +88,28 @@ func apply_graphics() -> void:
 	$Graphics.shadows = settings.shadows
 	$Graphics.battery = settings.battery
 	$Graphics.apply(int(settings.quality))
-	$World/Station.set_rain(settings.rain,int(settings.quality))
+	apply_weather()
 	apply_train_labels()
 	_update_crowd()
+
+func apply_weather() -> void:
+	var mode := "Clear" if training else String(settings.weather)
+	weather.sample(cycle,mode,rail.incidents.kind == "rain")
+	audio.rain_level = weather.rain
+	var quality := int(settings.quality)
+	$World/Station.set_weather(weather,quality)
+	for lane in rail.signals:
+		for head in rail.signals[lane]:
+			head.set_wetness(weather.wet)
+	$World/Station.illuminate(cycle.minute)
+	$Graphics.film.set_shader_parameter("heat",weather.heat if quality > 0 else 0.0)
+	_update_lightning()
+
+func _update_lightning() -> void:
+	var before := weather.flash
+	var flash := weather.update_flash(cycle.elapsed+accumulator,bool(settings.lightning))
+	if before != flash:
+		$World/Station.set_lightning(flash)
 
 func apply_train_labels() -> void:
 	var show_labels := bool(settings.get("train_labels", true))
@@ -137,6 +161,7 @@ func start() -> void:
 	save()
 
 func _on_minute_changed(minute: int) -> void:
+	apply_weather()
 	if minute == 0 and started and not training:
 		_settle_day()
 
@@ -265,12 +290,14 @@ func _process(delta: float) -> void:
 	var seconds := delta * speed
 	if training:
 		seconds = minf(seconds * lesson_rate, maxf(0.0, lesson_until - rail.elapsed - accumulator))
-	$World/Station.traffic.advance(seconds)
+	$World/Station.traffic.advance(seconds, int(settings.quality), cycle.period)
 	accumulator += seconds
 	while accumulator >= STEP - 0.0000001 and speed > 0:
 		accumulator -= STEP
 		simulation_step.emit(STEP)
 		cycle.advance(STEP)
+	if weather.thunder and settings.lightning:
+		_update_lightning()
 	if training and rail.elapsed >= lesson_until - 0.000001:
 		set_speed(0)
 	# Draw at the current frame time while dispatch stays on its fixed clock.
@@ -289,6 +316,11 @@ func set_speed(value: int) -> void:
 func _select(point: Vector2) -> void:
 	var view: Camera3D = $World/Station/View
 	var pixel := point * Vector2($World.size) / get_viewport().get_visible_rect().size
+	if $CameraControl.in_office():
+		var action: String = $CameraControl.office.hit(view,pixel)
+		if action != "":
+			$SafeArea.office_action(action)
+		return
 	var start := view.project_ray_origin(pixel)
 	var query := PhysicsRayQueryParameters3D.create(start, start + view.project_ray_normal(pixel) * 350)
 	var result := view.get_world_3d().direct_space_state.intersect_ray(query)

@@ -97,3 +97,83 @@ Cycle the camera to **Hall** with the camera preset button or V to see the stati
 Use the camera preset button or V to cycle to **River** after Panorama. This view looks west across a fictional riverfront beyond the station. The boats, hills and river are scenery. The dispatch clock controls the sun, cloud lighting and reflections. Evening light is strongest around 18:00–19:00.
 
 The station uses procedural surface finishes, instanced leaf cards and ridged terrain. The new materials need no external image files. Existing textured model skins and baked indirect lighting remain in use. The volumetric pass approximates shade from the eight shelters and footbridge. Soft bloom is enabled on Medium and High with Battery Saver off. Colour grading, vignette and grain are confined to the 3D view.
+
+
+## Arrival forecasts and incidents
+
+Live arrivals can run early or late. The timetable shows the predicted arrival clock and the difference from the planned arrival in simulation seconds. Incoming delays do not use up your dispatch allowance. A late Rajdhani earns a Rs 150 recovery bonus if you dispatch it with at least six seconds to spare. Route locks always take precedence.
+
+The first incident window opens after 100 seconds of live operations. One incident runs at a time. After it clears there are 135–225 seconds of normal operations before another window opens. Some events wait for a suitable train. The tutorial follows its fixed timetable without disruptions.
+
+Watch the amber strip on the main desk, in Interlocking or in Timetable. Tap a named response to shorten the disruption. The response and countdown follow the simulation clock, including pause and save/resume. Watch the log for clearance. A response never turns a red signal green by itself.
+
+| Situation | Dispatch decision |
+| --- | --- |
+| Signal failure | Reroute the waiting train or send a technician. A route already cleared stays protected. |
+| Overcrowding | Use a different platform or send marshals to reopen the affected one sooner. |
+| Track maintenance | Plan around the closed platform until the work finishes. |
+| Locomotive failure | Send a rescue locomotive. The service keeps its berth until the recovery timer finishes and you clear Exit. |
+| Freight obstruction | Choose a different outbound line at the affected end in Interlocking, or call a shunter. |
+| Medical stop | A non-stop passenger service now needs a full-length platform. Clear Entry manually. Medics can be dispatched in advance. Treatment begins at the platform. Wait for boarding and treatment to finish before clearing Exit. |
+| Heavy rain | Allow for slower approaches and departures. Trains gradually reduce running speed by 25%. Normal running and the previous rain setting return when the storm passes. |
+
+Rescue, medical, shunting and maintenance crews are simulated with response timers. Existing trains keep their physical routes. A fault or crowd can release a provisional platform assignment on red, and the train stays at its original outer signal until reassigned.
+
+## Planning and interlocking at Ahmedabad
+
+Use the mode button beside the clock in **Timetable** or **Interlocking**. Mode changes apply to new assignments and newly saved plans. Existing orders keep their original mode.
+
+- **Classic** keeps the original dispatch controls. Non-stop passenger trains get automatic signals from the main desk or timetable. Assign from Interlocking to work those signals manually.
+- **Manual** requires player clearance. For stopping trains clear Entry, then Exit after boarding. For through trains clear Exit before Entry.
+- **Assisted** handles signals for the platform you select. The simulation must be running. Requests are considered by priority, remaining time and arrival order. Use **Take Control** in the timetable to return an assisted service to manual operation.
+
+### Plan a service
+
+Open **Timetable → Upcoming → Plan**, pick a compatible platform and an exit line, then save. Changing platform resets the exit to its paired line. You can edit or clear the order before arrival. A plan reserves nothing until the train reaches an available approach. If its platform is busy it waits on red. Choose another platform or use **Drop Plan** on the active service to override the order.
+
+Forecasts flag current closures and occupancy, estimated overlapping platform use and closely spaced departures on the same exit. The estimate uses 24 seconds for a pass or 42 seconds plus dwell for a stop, adjusted for rain. The live interlocking checks the actual routes again. Cyan marks a selected plan, green marks a lock and red indicates a conflict. In and Out warnings name the blocker on the proposed route. A red warning on an otherwise available berth allows a reservation, with the affected signal held until safe.
+
+### Manage the order of movements
+
+- **Pass** holds a departure until the named faster service has passed the station centre with its last coach. Use separate platforms.
+- **Connect** waits for the feeder to finish unloading. Both conditional holds expire after 120 simulation seconds. **Release** ends the hold early. Normal exit rules still apply.
+- **Hold Outside** keeps unassigned freight at red and leaves the platform free. Release it to resume routing. Use **Loop** on a manually reserved freight route to stop it on a sufficiently long platform.
+- **Turn Back** changes cabs once on a ready, unheld MEMU. Check the new exit side and clear Exit manually. The service keeps its original deadline and ID.
+
+Plans, operating mode, holds and turnbacks are included in career saves.
+
+## Weather and seasons
+
+Use **Settings → Graphics → Weather** to choose Automatic, Clear, Summer heat, Monsoon rain, Thunderstorm or Winter fog. The report under the picker shows current conditions and the next automatic season. Lightning is optional and defaults to off.
+
+Automatic cycles through three game days, starting with summer. Heat shimmer builds during the day, monsoon showers come and go in several spells, and winter mist lifts during the morning. Each season lasts one game day. Changing the selector lets you see an effect immediately. The old rain preference carries over to Monsoon rain.
+
+Weather presets affect the environment and ambience. The heavy rain incident takes precedence over any preset and retains its existing train speed restriction. Tutorial sessions use clear weather. Low quality reduces rain and roof runoff density and omits shimmer and puddle ripples.
+
+## Career and challenges
+
+Open **Manage → Career & Challenges** during operations. The game pauses while you choose an objective. Select **Start** and then **Resume** to return to the same station. One challenge can run at a time. The Manage button, timetable and interlocking show progress. Challenge timers use simulation time. Stopping an attempt forfeits its progress while existing trains and incidents continue normally.
+
+| Rank | XP | New challenges |
+| --- | ---: | --- |
+| Trainee | 0 | Clear Run, VIP Movement, Monsoon Chaos |
+| Assistant Station Master | 120 | Diwali Special, Signal Failure, Freight Night |
+| Station Master | 450 | Morning Rush, Perfect Punctuality |
+| Station Superintendent | 1,200 | Gold badge |
+| Chief Station Superintendent | 2,600 | Platinum badge |
+| Divisional Controller | 5,000 | Diamond badge |
+
+Each completed train earns 5 XP plus 10 for punctuality. Priority 1 and recovered late arrivals each earn another 5 when punctual. Each overtake earns 5. Previous saves get the base service, punctuality and overtake credit from their lifetime totals. Challenge wins earn medals and bonus XP. Replays grant a quarter of the initial bonus. Tutorial play is excluded.
+
+Morning Rush and Freight Night count qualifying services during their respective timetable periods across days. Perfect Punctuality runs for a complete game day from selection. Monsoon Chaos and Signal Failure launch real incidents and cannot start during another incident. Signal Failure uses two unoccupied platforms and requires a technician response. Diwali Special increases crowds and dwell for newly arriving passenger stops without extending their deadlines. A challenge result never stops operations or removes previously earned XP.
+
+## Station master's office
+
+During normal operations use **Camera → Office** or press **O**. Drag to look around the desk. The room overlooks the live yard and uses the station clock and weather. The timetable monitor shows the next five services. Tap it to plan a route. The central monitor shows the eight lines. Tap the monitor or the console below it to open Interlocking.
+
+- **CCTV** enlarges the selected platform feed. Use the arrow buttons or keys 1–8 to change platforms. Tap the picture, press Esc or use Desk to return to the office. The small monitor uses a reduced refresh rate and stops rendering when enlarged or outside the office.
+- **Phone** shows incoming services and section reports. Dispatch response teams here when an incident allows it.
+- **Radio** shows text requests from drivers at outer signals and ready trains. Route opens Interlocking with that train selected. CCTV looks at its reserved platform.
+- **Yard** or **O** returns to the outside camera. Entering from train-follow mode ends tracking and uses overview for the return view. Choosing another external camera also exits the room.
+
+Operations continue at the selected simulation speed while viewing the room or CCTV. Phone and Radio use the standard paused menu. No additional speech files are needed.

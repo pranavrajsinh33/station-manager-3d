@@ -7,11 +7,15 @@ var previous_speed := 1
 var stack := VBoxContainer.new()
 var title: Label
 var close_button: Button
+var mode_button: Button
 var timetable_speed: Button
+var incident_button: Button
 var scroll := ScrollContainer.new()
 var notice: Label
 var backdrop: StyleBoxFlat
 var lesson_targets := {}
+var tutorial_space := Control.new()
+var content := VBoxContainer.new()
 var _sliders: Array[HSlider] = []
 var _touch_index := -1
 var _active_slider: HSlider = null
@@ -32,14 +36,28 @@ func setup(ui, manager) -> void:
 	backdrop.content_margin_bottom = 12
 	add_theme_stylebox_override("panel", backdrop)
 
-	var content := VBoxContainer.new()
+	# Reserve a separate column for the tutorial overlay. Its buttons stay
+	# above the input mask, while the diagram lays out beside it.
+	var layout := HBoxContainer.new()
+	layout.add_theme_constant_override("separation", 14)
+	add_child(layout)
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.add_theme_constant_override("separation", 8)
-	add_child(content)
+	layout.add_child(content)
+	tutorial_space.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tutorial_space.hide()
+	layout.add_child(tutorial_space)
+	layout.resized.connect(_size_tutorial_space.bind(layout))
+	_size_tutorial_space(layout)
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", 8)
 	content.add_child(header)
 	title = hud._text(header, "", TSWTheme.TEXT, 20, TSWTheme.ui_bold())
 	hud._stretch(title)
+	incident_button = hud.make_incident_button(header)
+	mode_button = hud._button(header, "CLASSIC", _cycle_mode)
+	TSWTheme.apply_font(mode_button, TSWTheme.mono_bold(), 11)
+	mode_button.tooltip_text = "New routes only • Classic uses the original controls • Manual requires both signals • Assisted clears safe routes"
 	timetable_speed = hud._button(header, "RUN 1×", _toggle_clock)
 	TSWTheme.apply_font(timetable_speed, TSWTheme.mono_bold(), 11)
 	close_button = hud._button(header, "BACK", close)
@@ -68,6 +86,9 @@ func setup(ui, manager) -> void:
 	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hide()
 
+func _size_tutorial_space(layout: Control) -> void:
+	tutorial_space.custom_minimum_size.x = clampf(floorf(layout.size.x * 0.31), 270.0, 370.0)
+
 func open(name_of_page: String) -> void:
 	if not visible:
 		previous_speed = game.speed
@@ -78,6 +99,8 @@ func open(name_of_page: String) -> void:
 		cam.cancel()
 	hud.column.hide()
 	page = name_of_page
+	tutorial_space.visible = game.training and page == "Interlocking"
+	content.add_theme_constant_override("separation", 4 if tutorial_space.visible else 8)
 	_touch_index = -1
 	_active_slider = null
 	_touch_scrolling = false
@@ -86,6 +109,12 @@ func open(name_of_page: String) -> void:
 	scroll.scroll_vertical = 0
 	modulate.a = 0.65
 	create_tween().tween_property(self, "modulate:a", 1.0, 0.14)
+
+func _cycle_mode() -> void:
+	var planner = game.rail.planner
+	planner.mode = planner.MODES[(planner.MODES.find(planner.mode)+1)%planner.MODES.size()]
+	mode_button.text = planner.mode
+	game.rail.notice.emit("New routes • " + planner.mode)
 
 func _toggle_clock() -> void:
 	if page not in ["Timetable","Interlocking"]:
@@ -203,6 +232,9 @@ func refresh() -> void:
 		stack.remove_child(item)
 		item.queue_free()
 	title.text = "%s  /  %s" % [game.station.code, page.to_upper()]
+	incident_button.hide()
+	mode_button.visible = not game.training and page in ["Timetable","Interlocking"]
+	mode_button.text = game.rail.planner.mode
 	timetable_speed.visible = page in ["Timetable","Interlocking"]
 	timetable_speed.text = "PAUSE" if game.speed else "RUN 1×"
 	close_button.visible = page != "Welcome"
@@ -222,6 +254,8 @@ func refresh() -> void:
 			stack.add_child(accent_rule)
 			_line("On the main desk, choose a platform for non-stop passenger trains. In Interlocking, clear Exit then Entry for through trains. For stops, clear Entry and then Exit after boarding.", TSWTheme.TEXT_MUTED, 15, TSWTheme.ui_regular())
 			var unlocked: bool = game.tutorial_complete()
+			if unlocked and not game.training:
+				_line("LV %d  •  %s  •  %d XP" % [game.progression.rank()+1,game.progression.title(),game.progression.xp],TSWTheme.GOLD,13,TSWTheme.mono_bold())
 			var summary := "DAY %d  •  %d WAITING  •  %d RUNNING LINES" % [game.cycle.day, game.rail.outer_backlog, game.rail.tracks.size()]
 			var row := _card_row(summary if unlocked else "FIRST VISIT  •  Complete the tutorial to unlock operations", TSWTheme.TEXT, TSWTheme.CYAN)
 			if unlocked:
@@ -269,6 +303,10 @@ func refresh() -> void:
 						accent = TSWTheme.GREEN
 					else:
 						accent = TSWTheme.CYAN
+				elif not rail.incidents.closed_reason(id).is_empty():
+					state = "CLOSED • " + rail.incidents.closed_reason(id)
+					row_color = TSWTheme.RED
+					accent = TSWTheme.RED
 				elif not reserved.is_empty():
 					state = "RESERVED %s IN %ds" % [String(reserved.id), ceili(float(reserved.eta))]
 					row_color = TSWTheme.AMBER
@@ -286,7 +324,22 @@ func refresh() -> void:
 					var btn_label := "MOVE" if selected.platform > 0 else "ROUTE"
 					_button(line, btn_label, _route.bind(selected, id), rail.available(selected, id), TSWTheme.GREEN_DARK, TSWTheme.GREEN)
 				_button(line, "CAM", _focus_line.bind(id), true, Color("141a22"))
+		"Phone":
+			_phone()
+		"Radio":
+			_radio()
+		"Career":
+			var view := preload("res://Scripts/UI/CareerView.gd").new()
+			stack.add_child(view)
+			view.setup(self)
+			notice.text = "Continuous operations   •   One optional challenge at a time   •   Your rank is permanent"
 		"Manage":
+			if not game.training:
+				var progress = game.progression
+				var status: String = progress.summary(game.rail)
+				var rank_text := "LV %d   •   %s   •   %d XP" % [progress.rank()+1,progress.title(),progress.xp]
+				var career_row := _card_row(rank_text+("\n"+status if status != "" else ""),TSWTheme.TEXT,TSWTheme.GOLD)
+				_button(career_row,"CAREER & CHALLENGES",open.bind("Career"),true,TSWTheme.BG_MODAL,TSWTheme.GOLD)
 			_line("STATION PERFORMANCE & ECONOMY", TSWTheme.CYAN_SOFT, 12, TSWTheme.mono_bold())
 			var net_today: int = int(game.economy.funds) - int(game.economy.opening_balance)
 			var net_sign := "+" if net_today >= 0 else ""
@@ -304,12 +357,6 @@ func refresh() -> void:
 				if game.contracts.decision == 0:
 					_button(c_row, "ACCEPT", _accept_contract, true, TSWTheme.GREEN_DARK, TSWTheme.GREEN)
 					_button(c_row, "SKIP", _decline_contract, true, Color("281315"), TSWTheme.RED)
-			_line("TODAY'S LEDGER", TSWTheme.CYAN_SOFT, 12, TSWTheme.mono_bold())
-			var lg: Dictionary = game.economy.ledger
-			_card_row("Fares +Rs %d  •  Retail +Rs %d  •  Bonuses +Rs %d  •  Contracts +Rs %d\nWages Rs %d  •  Utilities Rs %d  •  Fines Rs %d  •  Build Rs %d" % [
-				int(lg.get(&"fares", 0)), int(lg.get(&"retail", 0)), int(lg.get(&"bonus", 0)), int(lg.get(&"contracts", 0)),
-				int(lg.get(&"wages", 0)), int(lg.get(&"utilities", 0)), int(lg.get(&"fines", 0)), int(lg.get(&"construction", 0))
-			], TSWTheme.TEXT_MUTED, TSWTheme.BORDER)
 			_line("STATION UPGRADES", TSWTheme.CYAN_SOFT, 12, TSWTheme.mono_bold())
 			for key in game.upgrade_catalog:
 				var info: Array = game.upgrade_catalog[key]
@@ -346,7 +393,9 @@ func refresh() -> void:
 				_sliders.append(slider)
 			_line("GRAPHICS", TSWTheme.CYAN_SOFT, 11, TSWTheme.mono_bold())
 			_quality_picker()
-			var toggles := {"train_labels": "FLOATING TRAIN NAMES", "rain": "RAIN & WET SURFACES", "shadows": "SUN SHADOWS", "battery": "BATTERY SAVER • 30 FPS", "haptics": "HAPTICS"}
+			if not game.training:
+				_weather_picker()
+			var toggles := {"train_labels": "FLOATING TRAIN NAMES", "shadows": "SUN SHADOWS", "battery": "BATTERY SAVER • 30 FPS", "haptics": "HAPTICS"}
 			for key in toggles:
 				var row := _card_row(toggles[key], TSWTheme.TEXT, TSWTheme.BORDER)
 				lesson_targets[key] = row
@@ -356,6 +405,80 @@ func refresh() -> void:
 			if game.cycle.day == 1 and game.tutorial_complete() and not game.training:
 				_guide_switch()
 			_line("CONTROLS: Drag/WASD pan · Wheel/Pinch/+/- zoom · Right-drag/Q-E orbit · Z-X tilt · R/F height · 1–8 PF · V presets · 0/Home reset · Esc unfollow", TSWTheme.TEXT_DIM, 11, TSWTheme.mono_regular())
+
+func _phone() -> void:
+	var rail: TimetableManager = game.rail
+	var service := rail.incidents
+	_line("STATION TELEPHONE   /   ADI",TSWTheme.CYAN_SOFT,13,TSWTheme.mono_bold())
+	if service.kind != "":
+		var line := _card_row(service.summary(),TSWTheme.TEXT,TSWTheme.AMBER)
+		if service.can_respond():
+			_button(line,String(service.RESPONSES[service.kind]).to_upper(),_dispatch_team,true,TSWTheme.GREEN_DARK,TSWTheme.GREEN)
+		elif service.responded:
+			_line("Response team on the way.",TSWTheme.GREEN,14)
+		else:
+			_button(line,"INTERLOCKING",_work_panel)
+	else:
+		_card_row("Control • No active incidents. All response teams available.",TSWTheme.GREEN,TSWTheme.GREEN)
+	var report := _card_row("Section controller • %d waiting at outer signals, %d ready to depart." % [rail.get_outer_queue().size(),rail.get_ready_trains().size()],TSWTheme.TEXT)
+	_button(report,"DRIVER RADIO",open.bind("Radio"))
+	var weather_line := _card_row("Weather desk • "+String(game.weather.condition)+" • "+String(game.weather.season),TSWTheme.TEXT)
+	_button(weather_line,"TIMETABLE",open.bind("Timetable"))
+	_line("INCOMING SERVICES",TSWTheme.CYAN_SOFT,12,TSWTheme.mono_bold())
+	for item in rail.get_upcoming(3):
+		var timing := "On schedule" if not item.variance else "%ds %s" % [absi(int(item.variance)),"late" if item.variance>0 else "early"]
+		_card_row("%s • %s to %s • %s" % [item.clock,item.id,item.destination,timing],TSWTheme.TEXT_MUTED)
+
+func _dispatch_team() -> void:
+	game.rail.incidents.respond(game.rail)
+	game.save()
+	refresh()
+
+func _work_panel(train: TrainController = null) -> void:
+	if train:
+		hud.desk.select_train(train,true)
+	game.set_speed(previous_speed)
+	open("Interlocking")
+
+func _radio() -> void:
+	_line("DRIVER RADIO   /   AHMEDABAD CONTROL",TSWTheme.CYAN_SOFT,13,TSWTheme.mono_bold())
+	_line("Choose a request to work the route in Interlocking. Signals remain under the current dispatch rules.",TSWTheme.TEXT_MUTED,13)
+	var requests := 0
+	for t in game.rail.get_sorted_active():
+		if t.scored or t.state not in [TrainController.State.OUTER,TrainController.State.READY]:
+			continue
+		requests += 1
+		var words := ""
+		if t.state == TrainController.State.READY:
+			words = "Boarding complete at P%d. Request departure." % t.platform
+			if t.kind == "goods":
+				words = "Freight ready on P%d. Request departure." % t.platform
+			if t.held_for_pass:
+				words = "Holding at P%d for your release." % t.platform
+			elif t.exit_blocker != "":
+				words = "Standing at P%d. Exit blocked by %s." % [t.platform,t.exit_blocker]
+		elif t.held_outside:
+			words = "Holding freight outside as instructed."
+		elif not t.approach_lane:
+			words = "Waiting for a free approach line."
+		elif not t.platform:
+			words = "%s. Request platform allocation." % t.inbound_label()
+		elif t.crossing_train != "":
+			words = "Holding for %s to clear the junction." % t.crossing_train
+		elif t.required and not t.green:
+			words = "Request through clearance via P%d. Exit first." % t.platform
+		else:
+			words = "Request entry to P%d." % t.platform
+		var call := _card_row("#%d  %s   /   %s\n%s" % [t.priority,t.service_no(),t.direction_label(),words],TSWTheme.TEXT,TSWTheme.PRIORITY[t.priority])
+		_button(call,"ROUTE",_work_panel.bind(t),t.approach_lane>0)
+		if t.platform:
+			_button(call,"CCTV",_view_platform.bind(t.platform))
+	if not requests:
+		_line("Radio quiet. No pending calls.",TSWTheme.GREEN,14)
+
+func _view_platform(lane: int) -> void:
+	close()
+	game.get_node("CameraControl").cctv(lane)
 
 func _signals(row: Control, t: TrainController) -> void:
 	for outbound in [false, true]:
@@ -412,6 +535,39 @@ func _volume(value: float, key: String) -> void:
 	game.settings[key] = value
 	game.audio.apply()
 
+func _weather_picker() -> void:
+	var row := _card_row("WEATHER",TSWTheme.TEXT,TSWTheme.CYAN)
+	var picker := OptionButton.new()
+	picker.custom_minimum_size = Vector2(172,36)
+	row.add_child(picker)
+	for option in game.weather.MODES:
+		picker.add_item(option)
+	picker.select(game.weather.MODES.find(game.settings.weather))
+	var flash: Button = _button(row,"LIGHTNING ON" if game.settings.lightning else "LIGHTNING OFF",_toggle_lightning)
+	flash.tooltip_text = "Optional brief flashes during storms"
+	var report: Label = hud._text(stack,"",TSWTheme.CYAN_SOFT,12)
+	report.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_weather_report(report)
+	picker.item_selected.connect(_choose_weather.bind(report))
+
+func _weather_report(label: Label) -> void:
+	var detail := "Heavy rain incident • Speed restriction active" if game.rail.incidents.kind == "rain" else String(game.weather.condition)
+	if game.settings.weather == "Automatic":
+		detail = "%s • %s • Tomorrow %s" % [game.weather.season,detail,game.weather.SEASONS[game.cycle.day%3]]
+	label.text = detail
+
+func _choose_weather(index: int, report: Label) -> void:
+	game.settings.weather = game.weather.MODES[index]
+	game.apply_weather()
+	_weather_report(report)
+	game.save()
+
+func _toggle_lightning() -> void:
+	game.settings.lightning = not game.settings.lightning
+	game.apply_weather()
+	game.save()
+	refresh()
+
 func _quality_picker() -> void:
 	var graphics := _card_row("QUALITY PRESET", TSWTheme.TEXT, TSWTheme.CYAN)
 	lesson_targets.quality = graphics
@@ -422,9 +578,7 @@ func _quality_picker() -> void:
 			qbtn.add_theme_color_override("font_disabled_color", TSWTheme.INK)
 
 func _guide_switch() -> void:
-	var row := _card_row("FIRST DAY  •  DISPATCH GUIDE", TSWTheme.TEXT, TSWTheme.AMBER)
-	var enabled: bool = game.settings.dispatch_guide
-	_button(row, "ON" if enabled else "OFF", _toggle_guide, true, TSWTheme.GREEN_DARK if enabled else TSWTheme.BG_MODAL, TSWTheme.GREEN if enabled else TSWTheme.BORDER)
+	pass
 
 func _toggle_guide() -> void:
 	game.settings.dispatch_guide = not game.settings.dispatch_guide

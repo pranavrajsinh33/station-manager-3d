@@ -11,6 +11,9 @@ var selected: TrainController
 var board := Control.new()
 var traffic := Node2D.new()
 var lamps := {}
+var legend: Label
+var switches := {}
+var animation_until := 0
 var caption: Label
 var ready_button: Button
 var priority_key := HBoxContainer.new()
@@ -34,22 +37,33 @@ func setup(owner_panel) -> void:
 	add_child(toolbar)
 	caption = panel.hud._mono(toolbar,"",TSWTheme.TEXT,12)
 	panel.hud._stretch(caption)
+	if panel.game.training:
+		caption.add_theme_constant_override("line_spacing", 0)
+		TSWTheme.apply_font(caption, TSWTheme.mono_bold(), 11)
 	entry = panel.hud._button(toolbar,"ENTRY",_signal.bind(false))
 	departure = panel.hud._button(toolbar,"EXIT",_signal.bind(true))
 	hold = panel.hud._button(toolbar,"HOLD",_hold)
 	cancel_button = panel.hud._button(toolbar,"CANCEL",_cancel)
 	follow = panel.hud._button(toolbar,"3D",_follow)
 	for button in [entry,departure,hold,follow]:
-		button.custom_minimum_size = Vector2(86,36)
+		button.custom_minimum_size = Vector2(72 if panel.game.training else 86,36)
 	follow.custom_minimum_size.x = 46
 	# The alert replaces the key without pushing the track diagram around.
 	priority_key.custom_minimum_size.y = 32
 	priority_key.alignment = BoxContainer.ALIGNMENT_CENTER
-	priority_key.add_theme_constant_override("separation", 12)
+	priority_key.add_theme_constant_override("separation", 8 if panel.game.training else 12)
 	add_child(priority_key)
 	for rank in range(1, 7):
 		var name_text := String(TrainController.PRIORITY_NAMES[rank])
 		var label: Label = panel.hud._mono(priority_key, "#%d %s" % [rank, name_text], TSWTheme.PRIORITY[rank], 11)
+		if panel.game.training:
+			# Keep all six ranks inside the board when the lesson is docked.
+			# Multi-class ranks share two lines within the ready strip's height.
+			label.text = "\n".join(label.text.split(" / ", true, 1))
+			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			label.add_theme_constant_override("line_spacing", 0)
+			TSWTheme.apply_font(label, TSWTheme.ui_bold(), 11)
 		label.tooltip_text = "Priority %d • %s" % [rank, name_text]
 	ready_button = panel.hud._button(self, "", _select_ready)
 	ready_button.custom_minimum_size.y = 32
@@ -70,14 +84,20 @@ func setup(owner_panel) -> void:
 				_add_lamp(side, lane, false)
 			_add_lamp(side, lane, true)
 		berths[lane] = _key(_berth.bind(lane))
-	var legend: Label = panel.hud._text(self,"Tap signal dots or use Entry / Exit. Non-stop trains need Exit first.   Cyan = planned   •   Green = locked   •   Amber = occupied",TSWTheme.TEXT_MUTED,12)
+	legend = panel.hud._text(self,"Tap signal dots or use Entry / Exit. Non-stop trains need Exit first.   Cyan = planned   •   Green = locked   •   Amber = occupied",TSWTheme.TEXT_MUTED,12)
 	legend.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	# The lesson explains the colours and controls in the side column.
+	legend.visible = not panel.game.training
 	rail.changed.connect(_update)
 	_layout()
 	_update()
 
 func _process(_delta: float) -> void:
-	if not is_visible_in_tree() or panel == null or panel.page != "Interlocking" or panel.game.speed == 0:
+	if not is_visible_in_tree() or panel == null or panel.page != "Interlocking" :
+		return
+	if Time.get_ticks_msec() <= animation_until:
+		board.queue_redraw()
+	if panel.game.speed == 0:
 		return
 	# The model already samples the fractional simulation tick each frame.
 	# Leave the static plan and the toolbar on the slower signalling clock.
@@ -202,6 +222,8 @@ func _end(side: int,lane: int) -> void:
 		_hint("No train at that outer signal")
 	elif not selected or not selected.platform:
 		_hint("Select an approaching train and reserve its platform first")
+	elif rail.incidents.exit_obstructed(-side, lane):
+		_hint("Freight obstruction • Choose another exit on this side")
 	elif selected.direction==side:
 		_hint("Choose a departure line on the opposite side")
 	elif selected.green:
@@ -214,6 +236,8 @@ func _berth(lane: int) -> void:
 	var t := rail.occupant(lane)
 	if t:
 		_select(t)
+	elif not rail.incidents.closed_reason(lane).is_empty():
+		_hint("P%d closed • %s" % [lane, rail.incidents.closed_reason(lane)])
 	elif selected and rail.available(selected,lane):
 		message_until = 0
 		rail.assign(selected,lane,true)
@@ -246,6 +270,9 @@ func _signal(outbound: bool) -> void:
 		rail.set_signal(selected,outbound)
 
 func _hold() -> void:
+	if selected and not selected.platform and selected.kind == "goods":
+		rail.hold_outside(selected)
+		return
 	message_until = 0
 	if selected:
 		rail.toggle_hold(selected)
@@ -280,24 +307,45 @@ func _update() -> void:
 	if not is_visible_in_tree() or panel.page!="Interlocking":
 		return
 	_update_ready()
+	panel.hud.update_incident_button(panel.incident_button)
 	if selected not in rail.active:
 		selected = panel.hud.desk.current
 	var t := selected
 	var hint := "Select an occupied outer signal to start"
+	var calls := rail.get_upcoming(0)
+	var markers := {}
+	var arrivals := PackedStringArray()
+	for item in calls:
+		var pf := rail.planner.target(item.id)
+		if pf and not markers.has(pf):
+			markers[pf] = "%s +%ds" % [item.id,ceili(item.eta)]
+		if arrivals.size() < 2:
+			arrivals.append("%s %s +%ds%s" % ["→" if item.direction == 1 else "←",item.id,ceili(item.eta)," P%d" % pf if pf else ""])
+	legend.text = "NEXT   " + "    /    ".join(arrivals) + "     •    Cyan planned   /   Green locked   /   Red conflict"
+	if panel.game.progression.active != "":
+		legend.text = panel.game.progression.compact(rail)+"   /   NEXT  "+"    ".join(arrivals)
+	for waiting in rail.get_outer_queue():
+		var pf := rail.planner.target(waiting.id)
+		if pf:
+			markers[pf] = waiting.id+" waiting"
 	caption.text = "Lines clear"
 	caption.tooltip_text = ""
 	caption.add_theme_color_override("font_color", TSWTheme.TEXT)
 	if t:
-		var route := t.inbound_label(t.platform != 0)
+		var route := "Turnback P%d" % t.platform if t.turned_back else t.inbound_label(t.platform != 0)
 		if t.platform:
 			route += " → " + TrainController.exit_label(t.exit_lane)
-		caption.text = "#%d %s   %s   •   %s" % [t.priority,t.id,route,t.direction_label()]
-		caption.tooltip_text = "%s • %dm" % [caption.text, t.length_m]
+		caption.text = "#%d %s   %s   •   %s" % [t.priority,t.service_no(),route,t.direction_label()]
+		if panel.game.training:
+			caption.text = "#%d %s  •  %s\n%s" % [t.priority, t.service_no(), t.direction_label(), route]
+		if not panel.game.training:
+			caption.text += " • %dm  %d km/h" % [t.length_m,roundi(t.speed_mps(t.timer)*3.6)]
+		caption.tooltip_text = caption.text + " • %.0f t" % t.mass_tonnes
 		caption.add_theme_color_override("font_color", TSWTheme.PRIORITY[t.priority])
 		hint = TrainController.NAMES[t.state]
 		if not t.platform:
 			hint = "Select a free platform" if t.approach_lane else "Waiting for an approach line"
-			if t.auto_pass() and t.approach_lane:
+			if t.auto_pass() and t.approach_lane and rail.planner.mode != "ASSISTED":
 				hint = "Non-stop • select a platform, then clear Exit and Entry"
 		elif t.held_for_pass:
 			hint = "Held • admit on Entry, then Release and clear Exit after the pass" if t.state==S.OUTER else "Held • release after the faster service passes"
@@ -309,24 +357,39 @@ func _update() -> void:
 			hint = "Route set • clear Entry"
 		elif t.can_clear_exit():
 			hint = "Ready • clear Exit"
+		if rail.planner.plans.has(t.id):
+			hint = "Waiting for planned P%d • Choose another platform to override" % rail.planner.target(t.id)
+		elif rail.planner.waits.has(t.id):
+			var rule: Dictionary = rail.planner.waits[t.id]
+			hint = "%s %s • Release to cancel" % [rule.action,rule.id]
+		elif rail.planner.assisted.has(t.id) and not t.held_for_pass:
+			hint = "Assisted • Signals clear when safe"
 		if t.crossing_train!="":
 			hint = "Entry blocked by "+t.crossing_train
 		elif t.exit_blocker!="":
 			hint = "Exit blocked by %s • choose another outbound track or wait" % t.exit_blocker
-		if t.auto_pass() and t.platform and t.state == S.OUTER:
+		if t.auto_pass() and t.platform and t.state == S.OUTER and (t.crossing_train != "" or t.exit_blocker != ""):
 			var blocker := t.crossing_train if t.crossing_train != "" else t.exit_blocker
 			hint = "Non-stop • signals clear automatically after %s" % blocker
+		if rail.incidents.service == t.id:
+			hint = "Medical stop • Choose a long enough platform and clear Entry" if t.state == S.OUTER else "Exit held • " + rail.incidents.summary()
 	_lamp(entry,"ENTRY",t!=null and t.entry_aspect(),t!=null and t.can_clear_entry())
 	_lamp(departure,"EXIT",t!=null and t.green,t!=null and (t.can_clear_exit() or t.can_reset_exit()))
 	departure.tooltip_text = "Return exit to red" if t and t.can_reset_exit() else "Clear exit"
-	hold.disabled = t==null or not rail.can_hold(t)
+	var freight_outer: bool = t != null and t.kind == "goods" and t.state == S.OUTER and not t.platform and not panel.game.training
+	hold.disabled = not freight_outer and (t==null or not rail.can_hold(t))
 	hold.text = "RELEASE" if t and t.held_for_pass else ("LOOP" if t and t.kind=="goods" and t.required else "HOLD")
+	if freight_outer:
+		hold.text = "RELEASE" if t.held_outside else "HOLD"
+		if t.held_outside:
+			hint = "Freight held at outer • Release to route"
 	cancel_button.disabled = not t or not t.platform or t.state!=S.OUTER or t.entry_green
 	follow.disabled = t==null or not t.model
 	for lane in range(1,9):
 		var occ := rail.occupant(lane)
 		var note := "%dm" % int(rail.tracks[lane].length_m)
 		var col := TSWTheme.TEXT_MUTED
+		berths[lane].tooltip_text = "P%d • %s" % [lane,note]
 		if occ:
 			var phase: String = "HOLD" if occ.held_for_pass else TrainController.NAMES[occ.state]
 			if occ.can_dispatch():
@@ -334,9 +397,25 @@ func _update() -> void:
 			elif occ.state == S.READY and not occ.held_for_pass:
 				phase = "Blocked"
 			note = "#%d %s %s %s" % [occ.priority,occ.id,"→" if occ.direction==1 else "←",phase]
+			if panel.game.training:
+				note = "#%d %s %s\n%s" % [occ.priority, occ.id, "→" if occ.direction == 1 else "←", phase]
 			col = TSWTheme.PRIORITY[occ.priority]
+		elif not rail.incidents.closed_reason(lane).is_empty():
+			note = "CLOSED"
+			col = TSWTheme.RED
 		elif t and rail.available(t,lane):
 			col = TSWTheme.TEXT
+			var warning := rail.preview(t,lane)
+			if warning != "":
+				note = warning
+				col = TSWTheme.RED
+				berths[lane].tooltip_text += " • " + warning + " • Reserve on red"
+			elif markers.has(lane):
+				note = markers[lane]
+				col = TSWTheme.AMBER
+		elif markers.has(lane) and (not t or not t.can_route()):
+			note = markers[lane]
+			col = TSWTheme.AMBER
 		_paint(berths[lane],"P%d   %s" % [lane,note],col,occ!=null and occ==t)
 		for side in [1,-1]:
 			var incoming := _outer(side,lane)
@@ -357,6 +436,9 @@ func _update() -> void:
 					if train.direction!=side and train.exit_lane==lane and train.green:
 						title += "\n#%d %s" % [train.priority, train.id]
 						tint = TSWTheme.PRIORITY[train.priority]
+			if rail.incidents.exit_obstructed(-side, lane):
+				title += "\nBLOCKED"
+				tint = TSWTheme.RED
 			_paint(endpoints[side*lane],title,tint,chosen)
 	if Time.get_ticks_msec()<message_until:
 		hint = last_message
@@ -382,13 +464,35 @@ func _draw_plan() -> void:
 		for lane in range(1,9):
 			_segment(side,lane,lane,TSWTheme.BORDER,2.)
 	board.draw_string(TSWTheme.mono_bold(),Vector2(w*.36,15),"AHMEDABAD   /   ADI",HORIZONTAL_ALIGNMENT_CENTER,w*.28,12,TSWTheme.TEXT)
+	var present := {}
 	for t in rail.active:
 		if not t.platform:
 			continue
 		var planned := TSWTheme.CYAN if t==selected else TSWTheme.TEXT_MUTED
 		if t.state==S.OUTER or t.occupies_junction():
-			_segment(t.direction,t.approach_lane,t.platform,TSWTheme.GREEN if t.entry_green or t.green else planned,3.5)
-		_segment(-t.direction,t.exit_lane,t.platform,TSWTheme.GREEN if t.green else planned,3.5)
+			var locked := t.entry_green or t.green
+			_route(t.direction,t.approach_lane,t.platform,locked,TSWTheme.RED if t.crossing_train != "" else planned,present)
+		_route(-t.direction,t.exit_lane,t.platform,t.green,TSWTheme.RED if t.exit_blocker != "" else planned,present)
+	for key in switches.keys():
+		if not present.has(key):
+			switches.erase(key)
+
+func _route(side: int, lane: int, pf: int, locked: bool, tint: Color, present: Dictionary) -> void:
+	var color := TSWTheme.GREEN if locked else tint
+	_segment(side,lane,pf,color,3.5)
+	var key := Vector3i(side,lane,pf)
+	present[key] = true
+	var now := Time.get_ticks_msec()
+	if not switches.has(key) or switches[key].locked != locked:
+		switches[key] = {"locked":locked,"start":now}
+		animation_until = now + 400
+	var fraction := smoothstep(0.0,320.0,float(now-switches[key].start))
+	var pivot := Vector2(board.size.x*(.205 if side==1 else .795),MARGIN+16+(lane-1)*ROW)
+	var blade := Vector2(side*board.size.x*.12,(pf-lane)*ROW*fraction).normalized()
+	board.draw_line(pivot,pivot+blade*17.0,color,5.0,true)
+	board.draw_circle(pivot,4.0,color)
+	if locked:
+		board.draw_arc(pivot,6.0+5.0*(1.0-fraction),0,TAU,20,color,1.5,true)
 
 func _draw_traffic() -> void:
 	var w := board.size.x

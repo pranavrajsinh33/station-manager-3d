@@ -29,12 +29,15 @@ func _row(face: int, y: float, pixels: int) -> Label3D:
 	add_child(label)
 	return label
 
-func show_train(t: TrainController) -> void:
+func show_train(t: TrainController, closure := "") -> void:
 	var heading := "PF %02d   AHMEDABAD" % number
 	var message := "LINE CLEAR"
 	var tint := GOLD
-	if t:
-		heading = "%02d  %s   %s" % [number,t.id,t.destination.to_upper()]
+	if not closure.is_empty():
+		message = "CLOSED • " + closure.to_upper()
+		tint = RED
+	elif t:
+		heading = "%02d  %s   %s" % [number,t.service_no(),t.destination.to_upper()]
 		if t.held_for_pass and t.state==S.READY:
 			message = "HELD FOR PASSING TRAIN"
 		elif t.loop_stop:
@@ -55,7 +58,7 @@ func show_train(t: TrainController) -> void:
 					message = "BOARDING   •   %02d s" % ceili(maxf(0,float(t.spec.dwell)-t.dwell))
 					tint = MINT
 				S.READY:
-					message = "AWAITING EXIT SIGNAL"
+					message = "AWAITING EXIT SIGNAL" if t.exit_blocker.is_empty() else "EXIT HELD"
 				S.PA:
 					message = "DOORS CLOSING"
 					tint = RED

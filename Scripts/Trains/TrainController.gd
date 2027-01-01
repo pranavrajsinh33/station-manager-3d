@@ -21,6 +21,8 @@ var direction := 1
 var exit_lane := 0
 var exit_blocker := ""
 var held_for_pass := false
+var held_outside := false
+var turned_back := false
 var loop_stop := false
 var loop_preference := 7
 var pass_recorded := false
@@ -37,9 +39,15 @@ var manual_signals := false
 var entry_green := false
 var green := false
 var motion_rate := 1.0
+var legacy_motion := false
+var festival := false
+var mass_tonnes := 0.0
+var traction_time := 20.0
+var braking_time := 10.0
 var blocked := false
 var uid := 0
 var scheduled_at := 0.0
+var arrival_variance := 0
 var wave_tag := ""
 var delay_ticks := 0
 var penalty_paid := 0
@@ -56,8 +64,10 @@ static func priority_for(service: String) -> int:
 		"goods": return 6
 		_: return 4 # Superfast, Shatabdi, Sleeper and Intercity services.
 
-func _init(row: Array, fleet: Dictionary, service_uid := 0, slack_delta := 0.0, wave := "") -> void:
+func _init(row: Array, fleet: Dictionary, service_uid := 0, slack_delta := 0.0, wave := "", training := false) -> void:
+	legacy_motion = training
 	scheduled_at = float(row[0])
+	arrival_variance = int(row[6]) if row.size() > 6 else 0
 	direction = int(row[5]) if row.size()>5 else 1
 	id = String(row[1])
 	kind = String(row[2])
@@ -67,19 +77,46 @@ func _init(row: Array, fleet: Dictionary, service_uid := 0, slack_delta := 0.0, 
 	uid = service_uid
 	wave_tag = wave
 	length_m = int(spec.cars * spec.pitch)
+	# Gameplay mass estimates for the shortened consists. Distributed traction
+	# scales with powered cars, while a single locomotive hauls the whole rake.
+	var cars := int(spec.cars)
+	if kind == "goods":
+		mass_tonnes = 123.0 + (cars-1)*78.0
+		traction_time = clampf(18.0+mass_tonnes*0.014,26.0,34.0)
+		braking_time = 16.0
+	elif kind == "vande" or kind == "local" or kind.begins_with("memu_"):
+		mass_tonnes = cars*49.0
+		traction_time = 18.0 if kind == "vande" else 19.0
+		braking_time = 9.0
+	else:
+		mass_tonnes = 112.0+(cars-1)*51.0
+		traction_time = 17.0+mass_tonnes*0.015
+		braking_time = 9.0+mass_tonnes*0.006
 	priority = priority_for(kind)
 	if required != 0:
-		due = maxf(32.0, 36.0 - slack_delta) + run_up_seconds() * 0.5
+		due = maxf(52.0, 58.0 - slack_delta) + run_up_seconds() * 0.5
 	else:
-		var base_slack := 24.0
+		var base_slack := 45.0
 		if kind in ["express", "sleeper"]:
-			base_slack = 22.0
+			base_slack = 42.0
 		elif kind in ["vande", "rajdhani", "shatabdi", "charter"]:
-			base_slack = 20.0
-		due = APPROACH_SECONDS + 2.0 + float(spec.dwell) + maxf(18.0, base_slack - slack_delta)
+			base_slack = 38.0
+		due = approach_seconds() + 2.0 + float(spec.dwell) + maxf(30.0, base_slack - slack_delta)
+
+func add_festival_crowd() -> void:
+	if required or kind == "goods" or spec.get("festival",false):
+		return
+	# A private copy prevents a single crowded train changing the fleet.
+	festival = true
+	spec = spec.duplicate()
+	spec["festival"] = true
+	spec.dwell = float(spec.dwell)+4.0
 
 func time_remaining() -> float:
 	return due - age
+
+func service_no() -> String:
+	return String(spec.name).get_slice(" ", 0)
 
 func is_delayed() -> bool:
 	return not scored and age > due
@@ -94,14 +131,14 @@ func can_dispatch() -> bool:
 	return state == State.READY and not held_for_pass and exit_blocker.is_empty()
 
 func can_route() -> bool:
-	return state == State.OUTER and approach_lane>0 and not green and not entry_green
+	return not held_outside and state == State.OUTER and approach_lane>0 and not green and not entry_green
 
 func progress_ratio() -> float:
 	match state:
 		State.OUTER, State.HELD:
 			return clampf(age / maxf(1.0, due), 0.0, 1.0)
 		State.APPROACH:
-			return clampf(timer / APPROACH_SECONDS, 0.0, 1.0)
+			return clampf(timer / approach_seconds(), 0.0, 1.0)
 		State.UNLOAD, State.BOARD:
 			return clampf(dwell / maxf(1.0, float(spec.dwell)), 0.0, 1.0)
 		State.READY, State.PA:
@@ -126,6 +163,7 @@ func arrive_on(lane: int, world: Node3D) -> void:
 	model = IndianTrain.new()
 	world.add_child(model)
 	model.build(self)
+	model.set_headlight(true)
 	model.position = Vector3(start_x,0,direction*start_z)
 	model.set_meta("lane",approach_lane)
 	model.set_meta("train_id",id)
@@ -191,6 +229,7 @@ func signal_entry() -> void:
 		start_z = direction*model.position.z
 		start_distance = RailLayout.distance_at_start(route_path,start_z)
 		model.rail_distance = start_distance
+		model.set_headlight(true)
 		timer = 0
 		state = State.THROUGH if required else State.APPROACH
 
@@ -211,12 +250,32 @@ const OUTER_STOP_Z := RailLayout.OUTER
 const EXIT_CLEAR_Z := 355.0
 
 func run_up_seconds() -> float:
-	return 26.0 if kind == "goods" else 20.0
+	if legacy_motion:
+		return 26.0 if kind == "goods" else 20.0
+	return traction_time
+
+func approach_seconds() -> float:
+	if legacy_motion:
+		return APPROACH_SECONDS
+	return maxf(APPROACH_SECONDS, traction_time + braking_time + 2.0)
+
+func _staging_seconds() -> float:
+	if legacy_motion:
+		return STAGING_SECONDS
+	return 8.5 if kind == "goods" else 6.5
+
+func speed_mps(at: float) -> float:
+	if state == State.OUTER:
+		return _entry_speed()
+	if state not in [State.APPROACH, State.DEPART, State.THROUGH] or not _has_clearance():
+		return 0.0
+	var before := maxf(0.0,at-0.025)
+	return maxf(0.0,(movement(at+0.025)-movement(before))/(at+0.025-before))*motion_rate
 
 # The outer approach is a quadratic stop. If cleared before it finishes,
 # carry its remaining speed through the signal instead of restarting.
 func _entry_speed() -> float:
-	return 2.0 * (outer_z - spawn_z) * (1.0 - staging) / STAGING_SECONDS
+	return 2.0 * (outer_z - spawn_z) * (1.0 - staging) / _staging_seconds()
 
 # Integrate smoothstep velocity so traction builds gently from rest and
 # tapers off at cruise. Distance stays independent of frame and tick rates.
@@ -230,18 +289,25 @@ func route_distance(at: float) -> float:
 	var initial := _entry_speed()
 	var rise := run_up_seconds()
 	if state == State.THROUGH:
-		return start_distance + _run_distance(at, initial, THROUGH_SPEED, rise)
-	# Keep the same cruise distance budget for heavy trains on short loops.
-	rise = minf(rise, APPROACH_SECONDS - APPROACH_BRAKE)
-	var cruise := (-start_distance - initial * rise * 0.5) / (APPROACH_SECONDS - (rise + APPROACH_BRAKE) * 0.5)
-	if at < APPROACH_SECONDS - APPROACH_BRAKE:
-		return start_distance + _run_distance(at, initial, cruise, rise)
-	var left := maxf(0.0, APPROACH_SECONDS - at)
-	return -cruise * left * left / (2.0 * APPROACH_BRAKE)
+		var limit := 17.5 if kind == "goods" and not legacy_motion else THROUGH_SPEED
+		return start_distance + _run_distance(at, initial, limit, rise)
+	# Solve the area under the speed curve for this exact crossover distance.
+	# The final leg integrates the traction curve backwards for a soft stop.
+	var duration := approach_seconds()
+	var braking := APPROACH_BRAKE if legacy_motion else braking_time
+	rise = minf(rise,duration-braking)
+	var cruise := (-start_distance-initial*rise*0.5)/(duration-(rise+braking)*0.5)
+	if at < duration-braking:
+		return start_distance + _run_distance(at,initial,cruise,rise)
+	var left := maxf(0.0,duration-at)
+	if legacy_motion:
+		return -cruise*left*left/(2.0*braking)
+	return -_run_distance(left,0.0,cruise,braking)
 
 func movement(at: float) -> float:
 	if state == State.DEPART:
-		return _run_distance(at, 0.0, DEPART_SPEED, run_up_seconds())
+		var limit := 18.0 if kind == "goods" and not legacy_motion else DEPART_SPEED
+		return _run_distance(at, 0.0, limit, run_up_seconds())
 	if state in [State.APPROACH, State.THROUGH]:
 		return route_distance(at)
 	return 0.0
@@ -275,7 +341,7 @@ func present(fractional_seconds: float) -> void:
 	if model == null:
 		return
 	if state == State.OUTER and staging < 1.0:
-		var next_s := clampf(staging + fractional_seconds / STAGING_SECONDS, 0.0, 1.0)
+		var next_s := clampf(staging + fractional_seconds / _staging_seconds(), 0.0, 1.0)
 		model.position.z = direction*_staging_z(next_s)
 		return
 	if not _has_clearance():
@@ -283,7 +349,8 @@ func present(fractional_seconds: float) -> void:
 	var at := timer + fractional_seconds * motion_rate
 	match state:
 		State.APPROACH, State.THROUGH, State.DEPART:
-			model.ride(route_path,RailLayout.rail(platform),movement(at))
+			var slowing := state == State.APPROACH and at >= approach_seconds()-braking_time
+			model.ride(route_path,RailLayout.rail(platform),movement(at),speed_mps(at),slowing)
 		State.UNLOAD:
 			model.rotation.y = 0.0
 			model.open_doors(platform, minf(dwell if blocked else dwell + fractional_seconds, 1.0))
@@ -293,7 +360,9 @@ func present(fractional_seconds: float) -> void:
 func step(dt: float) -> void:
 	age += dt
 	if state == State.OUTER and staging < 1.0 and model != null:
-		staging = minf(1.0, staging + dt / STAGING_SECONDS)
+		staging = minf(1.0, staging + dt / _staging_seconds())
+		if staging >= 1.0:
+			model.set_headlight(false)
 		model.position.z = direction*_staging_z(staging)
 		start_z = direction*model.position.z
 	if not _has_clearance():
@@ -303,11 +372,12 @@ func step(dt: float) -> void:
 	timer += dt*motion_rate
 	match state:
 		State.APPROACH:
-			if timer + 0.000001 >= APPROACH_SECONDS:
+			if timer + 0.000001 >= approach_seconds():
 				model.ride(route_path,RailLayout.rail(platform),0.0)
 				model.set_meta("lane",platform)
 				route_path = null
 				entry_green = false
+				motion_rate = 1.0
 				state = State.UNLOAD
 				timer = 0
 		State.UNLOAD, State.BOARD:

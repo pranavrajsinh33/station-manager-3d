@@ -3,6 +3,7 @@ shader_type spatial;
 uniform vec4 tint : source_color = vec4(1.0);
 uniform float roughness = .72;
 uniform float metal = 0.0;
+uniform float rainfall=0.0;
 uniform float wetness = 0.0;
 uniform float glow = 0.0;
 uniform float yard_glow = 0.0;
@@ -81,7 +82,26 @@ void fragment(){
 	}else if(finish==10){
 		tone=.91+.13*broad+.09*field(p*vec2(5.,128.))*detail;
 	}
-	float wet=wetness*smoothstep(.17,.73,broad);
+	float wet=0.;
+	float puddle=0.;
+	if(wetness>.001){
+		float edge=abs(abs(mod(metres.x,28.)-14.)-9.1);
+		bool covered=abs(metres.x)<56. && abs(metres.z)<34. && edge<4.1 && metres.y<6.;
+		float exposed=covered ? .08 : 1.;
+		wet=wetness*exposed*(.4+.6*smoothstep(.17,.73,broad));
+		if(n.y>.88 && metres.y<1.39 && finish!=10 && !covered){
+			float pool=field(p*.43)+.24*broad;
+			puddle=smoothstep(.69,.775,pool)*smoothstep(.08,.64,wetness);
+			relief*=1.-.95*puddle;
+			if(rainfall>.01 && puddle>.01 && detail>.01){
+				vec2 cell=floor(p*1.8);
+				float age=fract(TIME*1.7+seed2(cell)*8.);
+				float radius=length(fract(p*1.8)-.5);
+				float ripple=sin(86.*(radius-age*.45))*(1.-smoothstep(.01,.09,abs(radius-age*.45)));
+				tone+=rainfall*puddle*ripple*(1.-age)*.21;
+			}
+		}
+	}
 	float h=tone*cavity;
 	vec3 dx=dFdx(VERTEX),dy=dFdy(VERTEX);
 	vec3 grad=dFdx(h)*cross(dy,NORMAL)+dFdy(h)*cross(NORMAL,dx);
@@ -89,7 +109,9 @@ void fragment(){
 	ALBEDO=base*tone*mix(.5,1.,cavity)*(1.-.32*wet);
 	AO=cavity;
 	ROUGHNESS=clamp(roughness+.13*(broad-.5)-.52*wet,.09,1.);
-	METALLIC=metal;
+	ROUGHNESS=mix(ROUGHNESS,.065,puddle);
+	METALLIC=mix(metal,.32,puddle);
+	ALBEDO=mix(ALBEDO,vec3(.09,.13,.16),puddle*.48);
 	EMISSION=base*glow*tone;
 	if(yard_glow>0.001 && abs(metres.z)>78.0 && abs(metres.z)<368.0 && abs(metres.x)<82.0 && metres.y<10.5){
 		float az=abs(metres.z);

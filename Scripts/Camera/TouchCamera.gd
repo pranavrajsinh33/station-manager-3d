@@ -1,5 +1,8 @@
 extends Node
 
+signal office_changed(inside: bool, channel: int)
+var office
+
 signal height_changed(metres: int)
 
 signal tapped(position: Vector2)
@@ -73,6 +76,64 @@ func configure(camera: Camera3D, limits: Array) -> void:
 		bounds = Vector2(float(limits[0]), float(limits[1]))
 	reset(true)
 
+func in_office() -> bool:
+	return is_instance_valid(office) and bool(office.active)
+
+func toggle_office() -> void:
+	if in_office():
+		leave_office()
+		return
+	var game = get_parent()
+	if game.training or _is_world_input_blocked():
+		return
+	if not office:
+		office = preload("res://Scripts/Station/StationOffice.gd").new()
+		view.get_parent().add_child(office)
+		office.setup(game)
+	cancel()
+	if is_following():
+		reset(true)
+	office.enter(view)
+	office_changed.emit(true,0)
+
+func leave_office() -> void:
+	if in_office():
+		cancel()
+		office.leave(view)
+		_apply_pose()
+		office_changed.emit(false,0)
+
+func office_desk() -> void:
+	if in_office():
+		cancel()
+		office.pan = Vector2.ZERO
+		office.show_desk(view)
+		office_changed.emit(true,0)
+
+func cctv(lane: int) -> void:
+	if in_office():
+		cancel()
+		office.set_channel(view,lane)
+		office_changed.emit(true,office.channel)
+
+func _office_key(code: int) -> void:
+	match code:
+		KEY_ESCAPE, KEY_V:
+			if office.expanded:
+				office_desk()
+			else:
+				leave_office()
+		KEY_LEFT:
+			cctv(office.channel-1)
+		KEY_RIGHT:
+			cctv(office.channel+1)
+		KEY_HOME, KEY_0:
+			leave_office()
+			reset(true)
+		_:
+			if code >= KEY_1 and code <= KEY_8:
+				cctv(code-KEY_1+1)
+
 func save_view() -> Dictionary:
 	if following:
 		return {}
@@ -80,6 +141,7 @@ func save_view() -> Dictionary:
 		"yaw":yaw,"tilt":tilt,"distance":distance,"preset":_preset_name}
 
 func restore_view(saved: Dictionary) -> void:
+	leave_office()
 	if saved.is_empty():
 		reset()
 		return
@@ -131,6 +193,7 @@ func get_preset() -> String:
 	return _preset_name
 
 func set_preset(preset_name: String, immediate := false) -> void:
+	leave_office()
 	_clear_follow()
 	_reset_lift()
 	_pan_velocity = Vector3.ZERO
@@ -269,6 +332,7 @@ func unfollow(return_to_overview := false) -> void:
 	_break_follow()
 
 func follow(train: Node3D, length_m: float = 100.0) -> void:
+	leave_office()
 	if not is_instance_valid(train):
 		return
 	var changed_target := tracking != train or not following
@@ -290,6 +354,7 @@ func follow(train: Node3D, length_m: float = 100.0) -> void:
 		follow_changed.emit(true, tracking)
 
 func focus_line(lane: int, immediate := false) -> void:
+	leave_office()
 	var clamped_lane := clampi(lane, 1, RailLayout.COUNT)
 	_clear_follow()
 	_reset_lift()
@@ -304,6 +369,7 @@ func focus_line(lane: int, immediate := false) -> void:
 		_snap_to_target()
 
 func focus_point(world_pos: Vector3, target_distance := 34.0, target_tilt := 0.68, target_yaw := NAN, immediate := false) -> void:
+	leave_office()
 	_clear_follow()
 	_reset_lift()
 	_pan_velocity = Vector3.ZERO
@@ -486,6 +552,9 @@ func _sync_external_changes() -> void:
 func _process(delta: float) -> void:
 	if not is_instance_valid(view):
 		return
+	if in_office():
+		office.tick(delta)
+		return
 	_sync_external_changes()
 	if mouse_button != MOUSE_BUTTON_NONE and not Input.is_mouse_button_pressed(mouse_button):
 		mouse_button = MOUSE_BUTTON_NONE
@@ -596,6 +665,19 @@ func _physics_process(_delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if _is_world_input_blocked():
 		return
+	if event is InputEventKey and event.pressed and not event.echo and not event.ctrl_pressed and not event.meta_pressed and not event.alt_pressed:
+		if event.keycode == KEY_O and not get_parent().get("training"):
+			toggle_office()
+			get_viewport().set_input_as_handled()
+			return
+		if in_office():
+			_office_key(event.keycode)
+			get_viewport().set_input_as_handled()
+			return
+	if in_office() and not (event is InputEventScreenTouch or event is InputEventMouseButton):
+		return
+	if in_office() and event is InputEventMouseButton and event.button_index not in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT]:
+		return
 	if event is InputEventScreenTouch and event.pressed:
 		if fingers.size() >= 2:
 			return
@@ -668,6 +750,19 @@ func _unhandled_input(event: InputEvent) -> void:
 					vp.set_input_as_handled()
 
 func _input(event: InputEvent) -> void:
+	if in_office():
+		if event is InputEventScreenDrag and fingers.has(event.index):
+			if event.position.distance_to(origin) > TAP_RADIUS_TOUCH:
+				can_tap = false
+			if not can_tap and fingers.size() == 1:
+				office.look(view,event.relative)
+			return
+		if event is InputEventMouseMotion and mouse_button != MOUSE_BUTTON_NONE:
+			if event.position.distance_to(origin) > TAP_RADIUS_MOUSE:
+				can_tap = false
+			if not can_tap:
+				office.look(view,event.relative)
+			return
 	if event is InputEventScreenTouch and not event.pressed and fingers.has(event.index):
 		fingers.erase(event.index)
 		if event.canceled:

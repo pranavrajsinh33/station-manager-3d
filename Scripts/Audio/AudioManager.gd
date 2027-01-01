@@ -21,11 +21,17 @@ var narrator := AudioStreamPlayer.new()
 # Station PA announcements play sequentially on the SFX bus.
 var pa_player := AudioStreamPlayer.new()
 var pa_clips := {}
+var pa_trilingual := {}
 var pa_queue: Array[AudioStream] = []
+var pa_batches: Array[Dictionary] = []
+var _active_pa_train := ""
+var _active_pa_event := ""
+var _pa_cooldowns := {}
 var ui_pool: Array[AudioStreamPlayer] = []
 var ui_next := 0
 var next := 0
 var duck := 0.0
+var rain_level := 0.0
 var platform_load := 0.0
 var settings: Dictionary
 var targets := {}
@@ -120,6 +126,7 @@ func narrate(clip: AudioStreamOggVorbis) -> void:
 
 func _load_pa_clips() -> void:
 	pa_clips.clear()
+	pa_trilingual.clear()
 	var names: Array[String] = []
 	for k in ["local", "express", "rajdhani", "vande", "goods", "sleeper", "shatabdi", "charter", "gatimaan", "superfast", "duronto", "intercity", "memu_annd", "memu_vg", "memu_gnc", "memu_cross"]:
 		names.append("train_" + k)
@@ -128,17 +135,105 @@ func _load_pa_clips() -> void:
 		names.append("nonstop_p%d" % p)
 	for clip_name in names:
 		var path := "res://Audio/PA/%s.ogg" % clip_name
-		var stream: AudioStream = null
-		if ResourceLoader.exists(path):
-			stream = load(path)
-		elif FileAccess.file_exists(path):
-			stream = AudioStreamOggVorbis.load_from_file(ProjectSettings.globalize_path(path))
-		if stream is AudioStreamOggVorbis:
-			(stream as AudioStreamOggVorbis).loop = false
+		var stream := _load_ogg_clip(path)
+		if stream != null:
 			pa_clips[clip_name] = stream
+	var tri_keys: Array[String] = ["delay", "safety"]
+	for k in ["local", "express", "rajdhani", "vande", "goods", "sleeper", "shatabdi", "charter", "gatimaan", "superfast", "duronto", "intercity", "memu_annd", "memu_vg", "memu_gnc", "memu_cross"]:
+		tri_keys.append("train_" + k)
+	for p in range(1, 9):
+		tri_keys.append("arr_p%d" % p)
+		tri_keys.append("chg_p%d" % p)
+		tri_keys.append("ns_p%d" % p)
+		tri_keys.append("dep_p%d" % p)
+	for lang in ["gu", "hi", "en"]:
+		for key in tri_keys:
+			var stream := _load_ogg_clip("res://Audio/PA/%s/%s.ogg" % [lang, key])
+			if stream != null:
+				pa_trilingual["%s_%s" % [lang, key]] = stream
 
-func announce_arrival(kind: String, platform: int, non_stop: bool) -> void:
-	if platform < 1 or platform > 8 or pa_queue.size() > 6:
+func _load_ogg_clip(path: String) -> AudioStreamOggVorbis:
+	var stream: AudioStream = null
+	if ResourceLoader.exists(path):
+		stream = load(path)
+	elif FileAccess.file_exists(path):
+		stream = AudioStreamOggVorbis.load_from_file(ProjectSettings.globalize_path(path))
+	if stream is AudioStreamOggVorbis:
+		(stream as AudioStreamOggVorbis).loop = false
+		return stream as AudioStreamOggVorbis
+	return null
+
+func cancel_train_pa(train_id: String, events: Array = []) -> void:
+	if train_id.is_empty():
+		return
+	for i in range(pa_batches.size() - 1, -1, -1):
+		var b: Dictionary = pa_batches[i]
+		if String(b.get("train_id", "")) == train_id and (events.is_empty() or String(b.get("event", "")) in events):
+			pa_batches.remove_at(i)
+
+func announce_trilingual(event_key: String, chime_key := "change", min_gap := 3.0, train_kind := "", front := false, train_id := "", event_tag := "", ttl := 22.0) -> void:
+	var now := Time.get_ticks_msec() * 0.001
+	# Drop expired batches before checking queue depth.
+	for i in range(pa_batches.size() - 1, -1, -1):
+		if now > float(pa_batches[i].get("expires", INF)):
+			pa_batches.remove_at(i)
+	# Never let background safety announcements block real train events.
+	if event_tag != "safety":
+		for i in range(pa_batches.size() - 1, -1, -1):
+			if String(pa_batches[i].get("event", "")) == "safety":
+				pa_batches.remove_at(i)
+	if not front and pa_batches.size() >= 2:
+		return
+	var cooldown_key := event_key if train_kind.is_empty() else "%s_%s" % [train_kind, event_key]
+	var last := float(_pa_cooldowns.get(cooldown_key, -999.0))
+	if now - last < min_gap:
+		return
+	var sequence: Array[AudioStream] = []
+	for lang in ["gu", "hi", "en"]:
+		var train_key := "%s_train_%s" % [lang, train_kind]
+		var full_key := "%s_%s" % [lang, event_key]
+		if not pa_trilingual.has(full_key):
+			continue
+		if not train_kind.is_empty() and pa_trilingual.has(train_key):
+			sequence.append(pa_trilingual[train_key])
+		sequence.append(pa_trilingual[full_key])
+	if sequence.is_empty():
+		return
+	_pa_cooldowns[cooldown_key] = now
+	var streams: Array[AudioStream] = []
+	if clips.has(chime_key):
+		var chime: AudioStream = clips[chime_key]
+		if chime is AudioStreamWAV:
+			(chime as AudioStreamWAV).loop_mode = AudioStreamWAV.LOOP_DISABLED
+		streams.append(chime)
+	streams.append_array(sequence)
+	var batch := {
+		"streams": streams,
+		"train_id": train_id,
+		"event": event_tag if not event_tag.is_empty() else event_key,
+		"expires": now + ttl,
+	}
+	if front:
+		# Keep at most one pending batch ahead so departure/non-stop plays right away.
+		if pa_batches.size() >= 2:
+			pa_batches.pop_back()
+		pa_batches.push_front(batch)
+	else:
+		pa_batches.append(batch)
+	duck = maxf(duck, 8.5)
+	if not pa_player.playing and pa_queue.is_empty():
+		_play_next_pa()
+
+func announce_arrival(kind: String, platform: int, non_stop: bool, train_id := "") -> void:
+	if platform < 1 or platform > 8:
+		return
+	if not train_id.is_empty():
+		cancel_train_pa(train_id, ["arrival", "nonstop", "change"])
+	var tri_key := ("ns_p%d" if non_stop else "arr_p%d") % platform
+	if pa_trilingual.has("gu_" + tri_key) or pa_trilingual.has("en_" + tri_key):
+		announce_trilingual(tri_key, "express" if non_stop else "change", 3.5, kind, non_stop, train_id, "nonstop" if non_stop else "arrival", 20.0 if non_stop else 24.0)
+		return
+	if pa_queue.size() > 6:
 		return
 	var train_key := "train_" + kind
 	var end_key := ("nonstop_p%d" if non_stop else "stop_p%d") % platform
@@ -156,9 +251,47 @@ func announce_arrival(kind: String, platform: int, non_stop: bool) -> void:
 	if not pa_player.playing:
 		_play_next_pa()
 
+func announce_platform_change(platform: int, kind := "", train_id := "") -> void:
+	if platform < 1 or platform > 8:
+		return
+	if not train_id.is_empty():
+		cancel_train_pa(train_id, ["arrival", "nonstop", "change"])
+	announce_trilingual("chg_p%d" % platform, "change", 3.0, kind, true, train_id, "change", 20.0)
+
+func announce_delay(kind := "", train_id := "") -> void:
+	announce_trilingual("delay", "delay", 14.0, kind, false, train_id, "delay", 22.0)
+
+func announce_departure(platform: int, kind := "", train_id := "") -> void:
+	if platform < 1 or platform > 8:
+		return
+	if not train_id.is_empty():
+		cancel_train_pa(train_id, ["arrival", "change", "delay"])
+	announce_trilingual("dep_p%d" % platform, "change", 3.5, kind, true, train_id, "departure", 20.0)
+
+func announce_safety() -> void:
+	if pa_player.playing or not pa_queue.is_empty() or not pa_batches.is_empty():
+		return
+	announce_trilingual("safety", "change", 75.0, "", false, "", "safety", 15.0)
+
 func _play_next_pa() -> void:
 	if pa_queue.is_empty():
-		return
+		var now := Time.get_ticks_msec() * 0.001
+		while not pa_batches.is_empty():
+			var next_batch: Dictionary = pa_batches.pop_front()
+			if now > float(next_batch.get("expires", INF)):
+				continue
+			_active_pa_train = String(next_batch.get("train_id", ""))
+			_active_pa_event = String(next_batch.get("event", ""))
+			var batch_streams: Array = next_batch.get("streams", [])
+			for s in batch_streams:
+				if s is AudioStream:
+					pa_queue.append(s)
+			if not pa_queue.is_empty():
+				break
+		if pa_queue.is_empty():
+			_active_pa_train = ""
+			_active_pa_event = ""
+			return
 	var stream: AudioStream = pa_queue.pop_front()
 	if stream == null:
 		_play_next_pa()
@@ -301,10 +434,7 @@ func _update_rolling(delta: float) -> void:
 		var player = rolling.get(id)
 		if not is_instance_valid(player) or not is_instance_valid(t.model) or not player.playing:
 			continue
-		var velocity := absf(t.travel_z(t.timer+0.05)-t.travel_z(t.timer))/0.05
-		if t.state in [TrainController.State.APPROACH,TrainController.State.THROUGH]:
-			velocity = absf(t.route_distance(t.timer+0.05)-t.route_distance(t.timer))/0.05
-		var amount := clampf(velocity/24.0,0,1)
+		var amount := clampf(t.speed_mps(t.timer)/24.0,0,1)
 		_wheel_impacts(t, amount)
 		player.pitch_scale = lerpf(player.pitch_scale,0.74+amount*0.43,minf(1.0,delta*6))
 		player.volume_db = lerpf(-20.0, -4.5, sqrt(amount))
@@ -313,9 +443,9 @@ func mix(cycle: DayCycleManager) -> void:
 	var rush := cycle.period in ["Morning rush","Evening peak"]
 	var theme := "night" if cycle.minute>=1230 or cycle.minute<300 else ("rush" if rush else "day")
 	for key in ["day","rush","night"]:
-		targets[key] = 0.29 if key==theme else 0.0
-	targets.traffic = 0.09 if theme=="night" else (0.21 if rush else 0.16)
-	targets.crowd = 0.24 if rush else 0.09
+		targets[key] = 0.09 if key==theme else 0.0
+	targets.traffic = 0.15 if theme=="night" else (0.28 if rush else 0.22)
+	targets.crowd = 0.32 if rush else 0.16
 
 func _process(delta: float) -> void:
 	duck = maxf(0.0, duck - delta)
@@ -338,7 +468,7 @@ func _process(delta: float) -> void:
 	for key in loops:
 		var gain := float(targets.get(key, 0.0))
 		if key == "rain":
-			gain = 0.19 if settings.get("rain",false) else 0.0
+			gain = 0.21 * rain_level
 		if key == "crowd":
 			gain = minf(0.42,gain*0.6+platform_load*0.008)
 		if narrator.playing:

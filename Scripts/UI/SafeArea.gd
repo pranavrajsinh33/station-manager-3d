@@ -13,6 +13,7 @@ var period: Label
 var traffic_label: Label
 var score: Label
 var detail: Label
+var incident_button: Button
 var sign_button
 var console := preload("res://Scripts/UI/ControlRoom.gd").new()
 var speeds := {}
@@ -34,6 +35,13 @@ var conflict_btn: Button
 var upcoming_btns: Array[Button] = []
 var watch_panel: PanelContainer
 var cam_panel: PanelContainer
+var station_controls: VBoxContainer
+var office_tools := HBoxContainer.new()
+var lobby: Button
+var channel_button: Button
+var previous_camera: Button
+var next_camera: Button
+var office_back: Button
 var _conflict_coral_style: StyleBoxFlat
 var _conflict_gold_style: StyleBoxFlat
 var _conflict_flash := 0.0
@@ -166,6 +174,7 @@ func bind(manager) -> void:
 	middle_row.add_child(center_gap)
 
 	var right_col := VBoxContainer.new()
+	station_controls = right_col
 	right_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	right_col.size_flags_horizontal = Control.SIZE_SHRINK_END
 	right_col.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
@@ -178,16 +187,31 @@ func bind(manager) -> void:
 
 	# Status ticker strip.
 	var ticker := _bar(column, TSWTheme.BORDER, 1)
-	var badge := PanelContainer.new()
-	badge.add_theme_stylebox_override("panel", TSWTheme.chip(TSWTheme.CYAN, TSWTheme.CYAN, 6, 2))
-	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	ticker.add_child(badge)
-	_mono(badge, "CONTROL", TSWTheme.INK, 10, true)
+	var badge_btn := _button(ticker, "CONTROL", console.open.bind("Log"))
+	badge_btn.custom_minimum_size = Vector2(68, 22)
+	badge_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	TSWTheme.apply_font(badge_btn, TSWTheme.mono_bold(), 10)
+	badge_btn.add_theme_color_override("font_color", TSWTheme.INK)
+	badge_btn.add_theme_stylebox_override("normal", TSWTheme.chip(TSWTheme.CYAN, TSWTheme.CYAN, 6, 2))
+	badge_btn.add_theme_stylebox_override("hover", TSWTheme.chip(TSWTheme.CYAN_SOFT, TSWTheme.CYAN_SOFT, 6, 2))
+	badge_btn.tooltip_text = "Open notification centre (Log)"
 
+	incident_button = make_incident_button(ticker)
 	detail = _text(ticker, "", WHITE, 13, TSWTheme.ui_regular())
 	_stretch(detail)
 	# Bottom navigation bar.
 	var bottom := _bar(column, TSWTheme.BORDER, 1)
+	if not game.training:
+		bottom.add_child(office_tools)
+		office_tools.hide()
+		office_tools.add_theme_constant_override("separation",4)
+		office_back = _office_button("YARD","Yard")
+		previous_camera = _office_button("◀","Previous")
+		channel_button = _office_button("CCTV","CCTV")
+		next_camera = _office_button("▶","Next")
+		_office_button("PHONE","Phone")
+		_office_button("RADIO","Radio")
+		_camera().office_changed.connect(_office_changed)
 	for section in ["Interlocking", "Lines", "Timetable", "Manage", "Log", "Settings"]:
 		var btn := _button(bottom, section.to_upper(), console.open.bind(section))
 		navigation[section] = btn
@@ -230,12 +254,32 @@ func _build_camera_panel(parent: Control) -> void:
 	vbox.add_theme_constant_override("separation", 4)
 	cam_panel.add_child(vbox)
 
-	var header := _mono(vbox, "CAMERA", TSWTheme.CYAN_SOFT, 10, true)
+	var heading := HBoxContainer.new()
+	vbox.add_child(heading)
+	var cam_body := VBoxContainer.new()
+	cam_body.add_theme_constant_override("separation", 4)
+	var collapse_btn := _button(heading, "▾", func(): pass)
+	collapse_btn.custom_minimum_size = Vector2(24, 24)
+	TSWTheme.apply_font(collapse_btn, TSWTheme.mono_bold(), 11)
+	collapse_btn.tooltip_text = "Show or hide camera controls"
+	collapse_btn.pressed.connect(func():
+		cam_body.visible = not cam_body.visible
+		collapse_btn.text = "▾" if cam_body.visible else "▸"
+	)
+	var header := _mono(heading, "CAMERA", TSWTheme.CYAN_SOFT, 10, true)
+	_stretch(header)
+	if not game.training:
+		lobby = _button(heading,"OFFICE",_camera().toggle_office)
+		lobby.custom_minimum_size = Vector2(76,24)
+		TSWTheme.apply_font(lobby,TSWTheme.mono_bold(),11)
+		lobby.add_theme_color_override("font_color",GOLD)
+		lobby.tooltip_text = "Station master’s office (O)"
 	header.add_theme_color_override("font_color", TSWTheme.CYAN_SOFT)
 
+	vbox.add_child(cam_body)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 3)
-	vbox.add_child(row)
+	cam_body.add_child(row)
 
 	cam_preset_btn = _button(row, "OVERVIEW", _cycle_camera_preset)
 	cam_preset_btn.custom_minimum_size = Vector2(96, 26)
@@ -260,7 +304,7 @@ func _build_camera_panel(parent: Control) -> void:
 
 	var altitude := HBoxContainer.new()
 	altitude.add_theme_constant_override("separation", 3)
-	vbox.add_child(altitude)
+	cam_body.add_child(altitude)
 	var cam = _camera()
 	var readout := _mono(altitude, "%d m" % roundi(cam.view.position.y), GOLD, 12, true)
 	readout.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -284,7 +328,7 @@ func _build_camera_panel(parent: Control) -> void:
 	follow_row = HBoxContainer.new()
 	follow_row.add_theme_constant_override("separation", 4)
 	follow_row.hide()
-	vbox.add_child(follow_row)
+	cam_body.add_child(follow_row)
 
 	follow_label = _mono(follow_row, "FOLLOWING", GOLD, 10, true)
 	_stretch(follow_label)
@@ -295,12 +339,54 @@ func _build_camera_panel(parent: Control) -> void:
 	unfollow_btn.add_theme_color_override("font_color", GOLD)
 	unfollow_btn.tooltip_text = "Stop following train (Esc)"
 
-	labels_btn = _button(vbox, "", _toggle_train_labels)
+	labels_btn = _button(cam_body, "", _toggle_train_labels)
 	labels_btn.custom_minimum_size = Vector2(0, 24)
 	labels_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	TSWTheme.apply_font(labels_btn, TSWTheme.mono_bold(), 10)
 	labels_btn.tooltip_text = "Show or hide floating train names"
 	_sync_labels_button()
+
+func _office_button(words: String, action: String) -> Button:
+	var button := _button(office_tools,words,office_action.bind(action))
+	button.custom_minimum_size = Vector2(38,32)
+	TSWTheme.apply_font(button,TSWTheme.mono_bold(),11)
+	return button
+
+func _office_changed(inside: bool, lane: int) -> void:
+	desk.visible = not inside
+	station_controls.visible = not inside
+	office_tools.visible = inside
+	for section in ["Lines","Log"]:
+		navigation[section].visible = not inside
+	if inside:
+		office_back.text = "YARD"
+		office_back.add_theme_color_override("font_color",GOLD)
+		channel_button.add_theme_color_override("font_color",CYAN)
+		channel_button.text = "P%d • DESK" % lane if lane else "CCTV"
+		previous_camera.visible = lane > 0
+		next_camera.visible = lane > 0
+		detail.text = "CCTV • Platform %d • Use arrows or 1–8 • Tap to return" % lane if lane else "Station master’s office • Drag to look around • Tap desk equipment • O to leave"
+	else:
+		detail.text = "Back in the yard"
+		desk.refresh()
+		_sync_camera_bar()
+
+func office_action(action: String) -> void:
+	var cam = _camera()
+	if not cam.in_office() or console.visible:
+		return
+	match action:
+		"Yard": cam.leave_office()
+		"Desk": cam.office_desk()
+		"CCTV":
+			if cam.office.expanded:
+				cam.office_desk()
+			else:
+				cam.cctv(cam.office.channel)
+		"Previous": cam.cctv(cam.office.channel-1)
+		"Next": cam.cctv(cam.office.channel+1)
+		"Panel","Interlocking": console.open("Interlocking")
+		"Timetable","Radio","Phone": console.open(action)
 
 func _build_watch_panel(parent: Control) -> void:
 	watch_panel = PanelContainer.new()
@@ -475,6 +561,28 @@ func _feedback() -> void:
 	if game.settings.haptics and OS.has_feature("android"):
 		Input.vibrate_handheld(18)
 
+func make_incident_button(parent: Control) -> Button:
+	var b := _button(parent, "", _respond_to_incident)
+	b.custom_minimum_size = Vector2(0, 30)
+	b.add_theme_stylebox_override("normal", TSWTheme.box(Color("402f16"), GOLD, 4, 1))
+	b.add_theme_stylebox_override("disabled", TSWTheme.box(Color("32291d"), GOLD, 4, 1))
+	b.add_theme_color_override("font_disabled_color", GOLD)
+	b.add_theme_color_override("font_color", Color("ffe2a3"))
+	b.hide()
+	return b
+
+func update_incident_button(b: Button) -> void:
+	var rail: TimetableManager = game.rail
+	b.visible = not rail.incidents.kind.is_empty()
+	if b.visible:
+		b.text = rail.incidents.summary()
+		b.disabled = not rail.incidents.can_respond()
+		b.tooltip_text = b.text
+
+func _respond_to_incident() -> void:
+	var rail: TimetableManager = game.rail
+	rail.incidents.respond(rail)
+
 func _rail_status() -> void:
 	if not game or not game.rail:
 		return
@@ -500,12 +608,18 @@ func _rail_status() -> void:
 	for id in r.tracks:
 		if r.occupant(int(id)) != null:
 			occ += 1
-	sign_button.set_status(occ, r.tracks.size(), 0)
+	update_incident_button(incident_button)
+	var closed := r.incidents.closed_count()
+	if not game.training:
+		var manage: Button = navigation["Manage"]
+		manage.text = "MANAGE" if game.progression.active == "" else "MANAGE "+String(game.progression.counter())
+		manage.tooltip_text = game.progression.title()+" • "+game.progression.summary(r)
+	sign_button.set_status(occ, r.tracks.size(), closed)
 	var cash_text := "Rs %d" % game.economy.funds if game.economy != null else ""
 	var stars_text := "★%.1f" % game.rating.stars if game.rating != null else ""
 	var streak_text := " • %d×" % r.streak if r.streak >= 2 else ""
 	score.text = "%d/%d%s • %s %s" % [r.punctual, r.total, streak_text, cash_text, stars_text]
-	wave_label.text = "%d CLEAR" % (r.tracks.size() - occ)
+	wave_label.text = "%d CLEAR" % (r.tracks.size() - occ - closed)
 	peak_label.text = "PEAK %d" % r.max_concurrent_seen
 
 	if conflicts > 0 or delayed > 0 or outer_count >= TimetableManager.OUTER_SOFT_LIMIT or _conflict_flash > 0.0:
@@ -540,6 +654,8 @@ func _rail_status() -> void:
 		if req > 0 and row.kind != "goods":
 			note = "NON-STOP"
 		btn.text = "%s  #%d %s  %s  %ds" % ["Southbound" if int(row.direction)==1 else "Northbound",row.priority,String(row.id),note,eta]
+		if row.variance != 0:
+			btn.text = "%s  %ds  •  %ds %s" % [row.id, eta, absi(int(row.variance)), "late" if row.variance > 0 else "early"]
 		var col: Color = TSWTheme.PRIORITY[int(row.priority)]
 		btn.add_theme_color_override("font_color", col)
 		btn.tooltip_text = "%s (%s, %dm) → %s • Tap to focus camera" % [String(row.id), String(row.name), length_m, String(row.destination)]

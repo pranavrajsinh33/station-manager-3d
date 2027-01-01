@@ -50,7 +50,7 @@ func update_people(rail: TimetableManager, fraction: float, quality: int) -> voi
 			continue
 		if t.state not in [S.APPROACH,S.UNLOAD,S.BOARD]:
 			continue
-		var clock := t.timer+fraction-TrainController.APPROACH_SECONDS if t.state==S.APPROACH else t.dwell+fraction
+		var clock := t.timer+fraction*t.motion_rate-t.approach_seconds() if t.state==S.APPROACH else t.dwell+fraction
 		var side := RailLayout.side(t.platform)
 		var last_z := -1000.0
 		for door in t.model.doors:
@@ -70,14 +70,18 @@ func update_people(rail: TimetableManager, fraction: float, quality: int) -> voi
 			# The centre of each doorway stays free while people get off.
 			if clock>=0.95 and clock<minf(8.65,dwell):
 				_walk(origin,side,key+13,clock-0.95,7.7,15,true,0,clock)
-			for j in 2:
+			for j in range(4 if t.festival else 2):
 				if count>=limit:
 					break
 				var board_at := dwell*0.35+j*1.08+float(key%5)*0.08
 				var start := clock+14.0-float(key%6)-j
+				if j >= 2:
+					start = clock-board_at+4.1
+					if start < 0.0:
+						continue
 				if clock>=board_at+2.85:
 					continue
-				var offset := 1.05 if j==0 else -1.05
+				var offset := (1.05 if j%2==0 else -1.05)*(1.0 if j<2 else 1.75)
 				if start<3.8:
 					_walk(origin,side,key+j,start,3.8,7,false,offset,clock,true)
 				else:

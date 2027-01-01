@@ -39,12 +39,16 @@ func store_game(g) -> void:
 	var trains := []
 	for t in r.active:
 		var row := {}
-		for key in ["id","uid","kind","destination","required","state","platform","age","timer","dwell","start_z","start_x","spawn_z","staging","approach_lane","direction","exit_lane","held_for_pass","loop_stop","loop_preference","pass_recorded","scored","manual_signals","entry_green","green","motion_rate","due","scheduled_at","wave_tag","delay_ticks","penalty_paid"]:
+		for key in ["id","uid","kind","destination","required","state","platform","age","timer","dwell","start_z","start_x","spawn_z","staging","approach_lane","direction","exit_lane","held_for_pass","held_outside","turned_back","loop_stop","loop_preference","pass_recorded","scored","manual_signals","festival","legacy_motion","entry_green","green","motion_rate","due","scheduled_at","arrival_variance","wave_tag","delay_ticks","penalty_paid"]:
 			row[key] = t.get(key)
 		trains.append(row)
 	var state := {
 		"camera":g.get_node("CameraControl").save_view(),"day":g.cycle.day,"elapsed":g.cycle.elapsed,"history":r.history,"results":r.results,
-		"continuous":true,"motion_version":2,"upcoming":r.data.schedule.slice(r.cursor),"serial":r.schedule_serial,
+		"incidents":r.incidents.snapshot(),
+		"surface_water":g.weather.wet,"weather_mode":g.settings.weather,
+		"dispatch":r.planner.snapshot(),
+		"progression":g.progression.snapshot(),
+		"continuous":true,"motion_version":3,"upcoming":r.data.schedule.slice(r.cursor),"serial":r.schedule_serial,
 		"trains":trains,"total":r.total,"punctual":r.punctual,"overtakes":r.overtakes,
 		"streak":r.streak,"best_streak":r.best_streak,
 		"funds":g.economy.funds,"opening_balance":g.economy.opening_balance,"ledger":g.economy.ledger,
@@ -101,10 +105,18 @@ func restore(g) -> void:
 		seconds = (int(s.get("day",1))-1)*3600.0+clampf(seconds/480.0,0.0,1.0)*2850.0
 	g.cycle.restore(seconds)
 	r.elapsed = seconds
+	r.planner.restore(s.get("dispatch", {}))
+	r.incidents.restore(s.get("incidents", {}), seconds)
+	if s.has("surface_water") and s.get("weather_mode","") == g.settings.weather:
+		g.weather.wet = clampf(float(s.surface_water),0.0,1.0)
+		g.weather.previous_time = seconds
+		g.weather.previous_mode = g.settings.weather
+	g.apply_weather()
 	r.cursor = 0
 	r.total = int(s.get("total",0))
 	r.punctual = int(s.get("punctual",0))
 	r.overtakes = int(s.get("overtakes",0))
+	g.progression.restore(s.get("progression",{}),r)
 	r.streak = int(s.get("streak",0))
 	r.best_streak = int(s.get("best_streak",0))
 	if g.economy != null and s.has("funds"):
@@ -142,6 +154,7 @@ func restore(g) -> void:
 	r.max_concurrent_seen = int(s.get("max_concurrent_seen",0))
 	r.schedule_serial = int(s.get("serial",r.uid_counter))
 	r.data.schedule = s.get("upcoming",[]).duplicate(true)
+	r.restore_forecasts()
 	r.fill_schedule()
 	if not continuous:
 		for event in r.data.schedule:
@@ -157,22 +170,25 @@ func restore(g) -> void:
 		var matched_row := [float(record.get("scheduled_at",0.0)),String(record.id),kind,
 			String(record.destination),int(record.required),int(record.get("direction",1))]
 		var train := TrainController.new(matched_row, fleet_dict)
+		train.legacy_motion = int(s.get("motion_version",1)) < 3
 		var origin := int(record.get("approach_lane",0))
 		if origin<1 or origin>RailLayout.COUNT:
 			origin = int(record.get("platform",0))
 		if origin>0:
 			train.arrive_on(origin,r.world)
-		for key in ["uid","state","platform","age","timer","dwell","start_z","start_x","spawn_z","staging","approach_lane","direction","exit_lane","held_for_pass","loop_stop","loop_preference","pass_recorded","scored","manual_signals","entry_green","green","motion_rate","due","scheduled_at","wave_tag","delay_ticks","penalty_paid"]:
+		for key in ["uid","state","platform","age","timer","dwell","start_z","start_x","spawn_z","staging","approach_lane","direction","exit_lane","held_for_pass","held_outside","turned_back","loop_stop","loop_preference","pass_recorded","scored","manual_signals","festival","legacy_motion","entry_green","green","motion_rate","due","scheduled_at","arrival_variance","wave_tag","delay_ticks","penalty_paid"]:
 			if not record.has(key):
 				continue
-			if key in ["uid","state","platform","approach_lane","direction","exit_lane","loop_preference","delay_ticks","penalty_paid"]:
+			if key in ["uid","state","platform","approach_lane","direction","exit_lane","loop_preference","arrival_variance","delay_ticks","penalty_paid"]:
 				train.set(key, int(record[key]))
-			elif key in ["held_for_pass","loop_stop","pass_recorded","scored","manual_signals","entry_green","green"]:
+			elif key in ["held_for_pass","held_outside","turned_back","loop_stop","pass_recorded","scored","manual_signals","festival","legacy_motion","entry_green","green"]:
 				train.set(key, bool(record[key]))
 			elif key == "wave_tag":
 				train.set(key, String(record[key]))
 			else:
 				train.set(key, float(record[key]))
+		if train.festival:
+			train.add_festival_crowd()
 		if migrating:
 			# Preserve the train's position and give the player a fresh dispatch window.
 			if not train.scored:
@@ -214,6 +230,7 @@ func restore(g) -> void:
 			if train.state in [TrainController.State.BOARD, TrainController.State.READY, TrainController.State.UNLOAD]:
 				if not train.loop_stop:
 					train.model.open_doors(train.platform, minf(1, train.dwell))
+			train.model.set_headlight(train.state in [TrainController.State.APPROACH,TrainController.State.THROUGH,TrainController.State.DEPART] or (train.state == TrainController.State.OUTER and train.staging < 1.0))
 			train.present(0)
 			if train.state in [TrainController.State.APPROACH, TrainController.State.DEPART, TrainController.State.THROUGH]:
 				g.audio.train_sound(train)

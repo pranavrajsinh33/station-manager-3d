@@ -18,6 +18,16 @@ var lamp_bulb_mat: StandardMaterial3D
 var yard_surface_mats: Array[ShaderMaterial] = []
 var yard_lights: Array[OmniLight3D] = []
 var sky_tick := -1
+var cloud_cover := 0.0
+var winter_mist := 0.0
+var summer_heat := 0.0
+var flash_strength := 0.0
+var strike: MeshInstance3D
+var strike_material := StandardMaterial3D.new()
+var strike_number := 0
+var ambient_base := 1.0
+var sun_base := 1.0
+var wet_surfaces: Array[ShaderMaterial] = []
 
 func _sky() -> void:
 	sky_material.shader = preload("res://Shaders/Evening.gdshader")
@@ -143,6 +153,9 @@ func _build_ladder(direction: int) -> void:
 				var yaw := atan2(delta.x,delta.z)
 				var right := Vector3(cos(yaw),0,-sin(yaw))
 				var span := delta.length()
+				_yaw_part("contact_wire",mid+Vector3.UP*6.3,Vector3(0.029,0.029,span+0.012),yaw)
+				if (z+325)%32 == 0:
+					_part("contact_wire",mid+Vector3.UP*6.8,Vector3(0.035,1.0,0.035))
 				for side in [-1,1]:
 					_yaw_part("jct_steel",mid+right*(side*0.84)+Vector3.UP*0.391,Vector3(0.065,0.16,span+0.035),yaw)
 				var gap := INF
@@ -160,6 +173,8 @@ func _build_ladder(direction: int) -> void:
 						_part("jct_warning",Vector3(source-motor.y*1.95,0.48,z*direction),Vector3(0.23,0.16,0.31))
 	# A clear span over the ladder keeps columns out of every route.
 	for z in range(-325,-90,32):
+		for lane in range(1,RailLayout.COUNT+1):
+			_part("contact_wire",Vector3(RailLayout.rail(lane),6.8,z*direction),Vector3(0.038,1.0,0.038))
 		for side in [-1,1]:
 			_part("jct_frame",Vector3(side*50,3.65,z*direction),Vector3(0.25,7.3,0.25))
 		_part("jct_steel",Vector3(0,7.35,z*direction),Vector3(100,0.26,0.25))
@@ -185,6 +200,7 @@ func construct(data: Dictionary, preparing_bake := false) -> void:
 	_material("lamp", "fff1cc")
 	# Unbaked junction/tunnel groups so ADI_Bake.tscn's StaticReplacement never hides them.
 	_material("jct_track", "342e30")
+	_material("contact_wire","453d34",0.48,0.55)
 	_material("jct_sleeper", "685446")
 	_material("jct_steel", "c8d1d6", 0.72, 0.30)
 	_material("jct_warning", "ffb414")
@@ -215,6 +231,8 @@ func construct(data: Dictionary, preparing_bake := false) -> void:
 			continue
 		var cube := BoxMesh.new()
 		cube.material = preload("res://Scripts/Station/SurfaceLibrary.gd").surface(key,materials[key])
+		if key in ["slab","asphalt","paving","track","jct_track","steel","jct_steel","sleeper","jct_sleeper","roof"]:
+			wet_surfaces.append(cube.material as ShaderMaterial)
 		if key == "lamp":
 			lamp_shader = cube.material as ShaderMaterial
 		elif key == "yard_lamp":
@@ -368,19 +386,75 @@ func _platform(id: int, side: int, length_m: int) -> void:
 
 func update_boards(rail: TimetableManager) -> void:
 	for id in boards:
-		boards[id].show_train(rail.occupant(id))
+		boards[id].show_train(rail.occupant(id), rail.incidents.closed_reason(id))
 	highlights.sync(rail)
 
-func set_rain(enabled: bool, quality: int) -> void:
-	rain.configure(enabled,quality)
-	scattering.set_shader_parameter("samples", [2,4,8][quality])
-	shafts.set_meta("enabled_quality", quality >= 2 or (quality == 1 and not OS.has_feature("mobile")))
-	for key in ["slab","asphalt","paving","track"]:
-		var group := get_node_or_null("Static_"+key) as MultiMeshInstance3D
-		if group:
-			var mat := group.multimesh.mesh.surface_get_material(0) as ShaderMaterial
-			if mat:
-				mat.set_shader_parameter("wetness",0.62 if enabled else 0.0)
+func set_weather(weather, quality: int) -> void:
+	rain.configure(weather.rain,quality)
+	scattering.set_shader_parameter("samples",[2,4,8][quality])
+	shafts.set_meta("enabled_quality",quality >= 2 or (quality == 1 and not OS.has_feature("mobile")))
+	for surface in wet_surfaces:
+		surface.set_shader_parameter("wetness",weather.wet)
+		surface.set_shader_parameter("rainfall",weather.rain if quality > 0 else 0.0)
+	cloud_cover = weather.cloud
+	winter_mist = weather.mist
+	summer_heat = weather.heat
+	sky_material.set_shader_parameter("cloud_cover",cloud_cover)
+	sky_material.set_shader_parameter("summer_heat",summer_heat)
+	atmosphere.fog_enabled = winter_mist > 0.01 or weather.rain > 0.05
+	atmosphere.fog_density = 0.0038*winter_mist + 0.0011*weather.rain
+	atmosphere.fog_sky_affect = 0.24
+	atmosphere.fog_height = 3.0
+	atmosphere.fog_height_density = 0.045*winter_mist
+
+func _strike() -> void:
+	if not strike:
+		strike = MeshInstance3D.new()
+		strike.name = "DistantLightning"
+		strike.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		strike_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		strike_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		strike_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		add_child(strike)
+	var rng := RandomNumberGenerator.new()
+	strike_number += 1
+	rng.seed = 8041+strike_number*907
+	var azimuth := rng.randf_range(-PI,PI)
+	strike.position = Vector3(sin(azimuth),0,cos(azimuth))*208.0
+	strike.rotation.y = azimuth
+	var bolt := ImmediateMesh.new()
+	bolt.surface_begin(Mesh.PRIMITIVE_TRIANGLES,strike_material)
+	var tip := Vector3(0,104,0)
+	for i in 20:
+		var end := tip+Vector3(rng.randf_range(-4.0,4.0),-5.2,0)
+		_stroke(bolt,tip,end,0.19-i*0.005)
+		if i == 6 or i == 12:
+			var branch := tip
+			for j in 6:
+				var next := branch+Vector3((1 if i == 6 else -1)*rng.randf_range(0.7,4.0),-3.1,0)
+				_stroke(bolt,branch,next,0.08)
+				branch = next
+		tip = end
+	bolt.surface_end()
+	strike.mesh = bolt
+
+func _stroke(bolt: ImmediateMesh, start: Vector3, end: Vector3, width: float) -> void:
+	var edge := Vector3.RIGHT*width
+	for point in [start-edge,start+edge,end-edge,end-edge,start+edge,end+edge]:
+		bolt.surface_add_vertex(point)
+
+func set_lightning(strength: float) -> void:
+	if flash_strength == 0.0 and strength > 0.0:
+		_strike()
+	if strike:
+		strike.visible = strength > 0.01
+		strike_material.albedo_color = Color(0.78,0.9,1.0,strength)
+	flash_strength = strength
+	$Sun.light_energy = sun_base + 0.43*strength
+	atmosphere.ambient_light_energy = ambient_base + 0.44*strength
+	$Sun.light_color = sun_tint.lerp(Color("b6d7ff"),strength)
+
+var sun_tint := Color.WHITE
 
 func illuminate(minute: int) -> void:
 	# Keep a long golden hour on both sides of the shift.
@@ -391,11 +465,13 @@ func illuminate(minute: int) -> void:
 	var angle := maxf(0.035,elevation*0.86)
 	$Sun.rotation = Vector3(-angle,PI/2-phase,0)
 	var direction: Vector3 = $Sun.basis.z
-	$Sun.light_color = Color("ff9851").lerp(Color("fff0d9"),daylight)
-	$Sun.light_energy = sunlight*(0.79+daylight*0.16)
+	sun_tint = Color("ff9851").lerp(Color("fff0d9"),daylight).lerp(Color("c5d5eb"),cloud_cover)
+	sun_base = sunlight*(0.79+daylight*0.16)*(1.0-0.73*cloud_cover-0.3*winter_mist)
+	atmosphere.fog_light_color = Color("394966").lerp(Color("a4b4bc"),daylight)
+	atmosphere.fog_light_energy = 0.48+0.32*daylight
 	if lamp_shader:
 		lamp_shader.set_shader_parameter("glow",2.4-daylight*2.0)
-	var night_factor := 1.0 - daylight
+	var night_factor := 1.0 - daylight*(1.0-0.36*cloud_cover)
 	if yard_lamp_shader:
 		yard_lamp_shader.set_shader_parameter("glow",0.15+night_factor*3.6)
 	if lamp_bulb_mat:
@@ -406,10 +482,11 @@ func illuminate(minute: int) -> void:
 	for light in yard_lights:
 		light.visible = night_factor > 0.02
 		light.light_energy = night_factor * 8.0
-	atmosphere.ambient_light_energy = lerpf(1.65,0.62,daylight)
+	ambient_base = lerpf(1.65,0.62,daylight)*(1.0+cloud_cover*0.16)
+	set_lightning(flash_strength)
 	shafts.visible = sunlight>0.01 and bool(shafts.get_meta("enabled_quality", true))
 	scattering.set_shader_parameter("sun_dir",direction)
-	scattering.set_shader_parameter("intensity",sunlight*(0.67-daylight*0.47))
+	scattering.set_shader_parameter("intensity",sunlight*(0.67-daylight*0.47)*(1.0-0.92*cloud_cover))
 	var tick := floori(minute/3.0)
 	if tick != sky_tick:
 		sky_tick = tick

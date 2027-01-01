@@ -5,6 +5,11 @@ extends Node3D
 var packed := {}
 var coaches: Array[Node3D] = []
 var rail_distance := 0.0
+var boards: Array[Label3D] = []
+var collector := preload("res://Scripts/Trains/RoofGear.gd").new()
+var collector_index := 0
+var dust: CPUParticles3D
+var loaded_freight := false
 var direction := 1
 var exit_path: Curve3D
 var centers: Array[float] = []
@@ -30,6 +35,8 @@ func build(service) -> void:
 	var unit: String = service.spec.model
 	var kind: String = service.kind
 	var multiple: bool = kind in ["local", "vande", "memu_annd", "memu_vg", "memu_gnc", "memu_cross"]
+	collector_index = 1 if multiple and count>2 else 0
+	loaded_freight = kind == "goods"
 	var remaining := float(service.length_m)/2.0
 	# The fleet GLBs store linear paint colours in COLOR_0, not in textures.
 	var livery := ShaderMaterial.new()
@@ -73,15 +80,81 @@ func build(service) -> void:
 		car.position = Vector3(0,0.47-box.position.y,-facing*box.get_center().x*scale_x)
 		if multiple or (not first and unit != "boxn"):
 			_add_doors(coach,unit,first or last,car.position.z,facing*scale_x,box.size.z/2)
+		if i == collector_index:
+			coach.add_child(collector)
+			collector.build(0.47+box.size.y,int(service.uid))
+		if not loaded_freight and (i == 1 or i == count-2):
+			_board(coach,box.size.z*0.5,box.size.y)
 		remaining -= span
+	set_destination(service.id,service.destination)
+	_brake_dust()
 	_lamps()
+	set_headlight(false)
 	_add_name_label(service)
+
+func _board(coach: Node3D, half_width: float, body_height: float) -> void:
+	for side in [-1,1]:
+		var plate := MeshInstance3D.new()
+		var panel := BoxMesh.new()
+		panel.size = Vector3(0.052,0.42,4.16)
+		panel.material = door_material
+		plate.mesh = panel
+		plate.position = Vector3(side*(half_width+0.03),minf(3.72,body_height+0.06),0)
+		plate.visibility_range_end = 85.0
+		plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		coach.add_child(plate)
+		var sign_text := Label3D.new()
+		sign_text.font = preload("res://Assets/Fonts/mono_bold.ttf")
+		sign_text.font_size = 48
+		sign_text.modulate = Color("ffca56")
+		sign_text.outline_size = 0
+		sign_text.rotation.y = side*PI/2
+		sign_text.position.x = side*0.035
+		sign_text.visibility_range_end = 85.0
+		sign_text.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		plate.add_child(sign_text)
+		boards.append(sign_text)
+
+func set_destination(code: String, destination: String) -> void:
+	for board in boards:
+		board.text = code+"  •  "+destination.to_upper()
+		var width := board.font.get_string_size(board.text,HORIZONTAL_ALIGNMENT_LEFT,-1,board.font_size).x
+		board.pixel_size = minf(0.006,3.93/maxf(1.0,width))
+
+func _brake_dust() -> void:
+	dust = CPUParticles3D.new()
+	dust.emitting = false
+	dust.amount = 12
+	dust.lifetime = 0.48
+	dust.local_coords = false
+	dust.direction = Vector3(0,0.4,-1)
+	dust.spread = 32.0
+	dust.gravity = Vector3(0,0.28,0)
+	dust.initial_velocity_min = 0.35
+	dust.initial_velocity_max = 1.1
+	dust.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	dust.emission_box_extents = Vector3(1.1,0.06,0.35)
+	dust.scale_amount_min = 0.1
+	dust.scale_amount_max = 0.31
+	var fade := Gradient.new()
+	fade.colors = PackedColorArray([Color(0.55,0.45,0.31,0.23),Color(0.45,0.39,0.34,0.0)])
+	dust.color_ramp = fade
+	var quad := QuadMesh.new()
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://Shaders/BrakeDust.gdshader")
+	quad.material = mat
+	dust.mesh = quad
+	dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	dust.visibility_range_end = 60.0
+	dust.position = Vector3(0,0.63,-wheelbases[0]*0.5)
+	coaches[0].add_child(dust)
 
 func _add_name_label(service) -> void:
 	name_label = Label3D.new()
 	name_label.name = "TrainNameLabel"
-	name_label.text = "%s • %s" % [String(service.id), String(service.spec.name)]
-	name_label.position = Vector3(0.0, 7.6, 0.0)
+	name_label.layers = 1 << 16
+	name_label.text = String(service.spec.name)
+	name_label.position = Vector3(0.0, 6.4, 0.0)
 	name_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	name_label.no_depth_test = true
 	name_label.font_size = 56
@@ -95,7 +168,10 @@ func _add_name_label(service) -> void:
 	var game_node = tree.current_scene if tree else null
 	if game_node and "settings" in game_node:
 		name_label.visible = bool(game_node.settings.get("train_labels", true))
-	add_child(name_label)
+	if not coaches.is_empty():
+		coaches[0].add_child(name_label)
+	else:
+		add_child(name_label)
 
 func set_name_label_visible(enabled: bool) -> void:
 	if is_instance_valid(name_label):
@@ -121,11 +197,15 @@ func _point(path: Curve3D, target: float, distance: float) -> Vector3:
 	p.z *= direction if distance<0.0 else -direction
 	return p
 
-func ride(path: Curve3D, target: float, distance: float) -> void:
+func ride(path: Curve3D, target: float, distance: float, speed := 0.0, braking := false) -> void:
 	rail_distance = distance
 	position = _point(path,target,distance)
-	if not path and not exit_path:
-		return
+	var strength := smoothstep(0.1,16.0,speed)
+	var camera: Camera3D = get_viewport().get_camera_3d() if is_inside_tree() else null
+	var nearby: bool = camera != null and camera.global_position.distance_squared_to(position) < 22500.0
+	var apply_dust := nearby and braking and speed > 1.5 and speed < 10.0
+	if dust.emitting != apply_dust:
+		dust.emitting = apply_dust
 	for i in coaches.size():
 		var center := distance+centers[i]
 		var half_base := wheelbases[i]*0.5
@@ -133,7 +213,29 @@ func ride(path: Curve3D, target: float, distance: float) -> void:
 		var rear := _point(path,target,center-half_base)
 		var axis := front-rear
 		var yaw := atan2(axis.x,axis.z)
-		coaches[i].transform = Transform3D(Basis(Vector3.UP,yaw),(front+rear)*0.5-position)
+		var chassis := Basis(Vector3.UP,yaw)
+		var midpoint := (front+rear)*0.5
+		# Bogie centres stay on the rails. Apply small sprung-body motions
+		# around axle height, with each coach settling as it comes to rest.
+		var body := chassis
+		var bounce := 0.0
+		if nearby and strength > 0.0:
+			var phase := center*TAU/13.0
+			var roll := (0.004*sin(center*0.28)+0.002*sin(phase))*strength
+			var pitch := (0.001*sin(phase+0.7)+(0.0015 if braking else 0.0))*strength
+			body = chassis*Basis(Vector3.BACK,roll)*Basis(Vector3.RIGHT,pitch)
+			bounce = (0.005 if loaded_freight else 0.009)*strength*sin(phase)
+		coaches[i].transform = Transform3D(body,midpoint-position+Vector3.UP*(0.72+bounce)-body.y*0.72)
+		if i == collector_index:
+			var contact := _point(path,target,center)+Vector3.UP*6.3
+			var local_contact := coaches[i].transform.affine_inverse()*(contact-position)
+			collector.follow_wire(local_contact.x,center,speed)
+
+func set_headlight(running: bool) -> void:
+	if _head_spot:
+		_head_spot.light_energy = 11.0 if running else 2.0
+	_head_beam.visible = running
+	_head_pool.visible = running
 
 func cab_position() -> Vector3:
 	return coaches[0].to_global(Vector3(0,2.6,spans[0]*0.5-4.0))
@@ -159,6 +261,7 @@ func _lamps() -> void:
 	var lead := coaches[0]
 	var lead_half := spans[0] * 0.5
 	var head_z := lead_half - 0.62
+	var head_y := 2.72
 	var head_bulb_mat := SURFACES.enamel(Color("fff6dd"), 6.5)
 	var upper_lens := SphereMesh.new()
 	upper_lens.radius = 0.14
@@ -168,13 +271,13 @@ func _lamps() -> void:
 	upper_lens.material = head_bulb_mat
 	var upper_lamp := MeshInstance3D.new()
 	upper_lamp.mesh = upper_lens
-	upper_lamp.position = Vector3(0.0, 2.72, head_z)
+	upper_lamp.position = Vector3(0.0, head_y, head_z)
 	lead.add_child(upper_lamp)
 
 	if not OS.has_feature("mobile"):
 		_head_spot = SpotLight3D.new()
 		_head_spot.name = "HeadlightBeam"
-		_head_spot.position = Vector3(0.0, 2.72, head_z + 0.15)
+		_head_spot.position = Vector3(0.0, head_y, head_z)
 		# Godot SpotLight3D points along -Z; rotate PI on Y to shine along +Z.
 		_head_spot.rotation = Vector3(-0.12, PI, 0.0)
 		_head_spot.light_color = Color("fff0cc")
@@ -215,8 +318,9 @@ void fragment(){
 	_head_beam.mesh = cone
 	_head_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Narrow end (+Y) rotates to -Z, starting right inside the upper headlight lens.
-	_head_beam.position = Vector3(0.0, 2.02, head_z + cone_len * 0.5)
-	_head_beam.rotation = Vector3(-PI * 0.5 - 0.042, 0.0, 0.0)
+	var cone_tilt := 0.042
+	_head_beam.position = Vector3(0.0, head_y - sin(cone_tilt) * cone_len * 0.5, head_z + cos(cone_tilt) * cone_len * 0.5)
+	_head_beam.rotation = Vector3(-PI * 0.5 + cone_tilt, 0.0, 0.0)
 	lead.add_child(_head_beam)
 
 	var pool_shader := Shader.new()

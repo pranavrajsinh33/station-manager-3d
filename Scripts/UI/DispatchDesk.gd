@@ -289,7 +289,9 @@ func _notice(text: String) -> void:
 func _explain_unavailable(t: TrainController, id: int) -> void:
 	if not t or not rail.tracks.has(id):
 		return
-	if not t.can_route() or t.green:
+	if not rail.incidents.closed_reason(id).is_empty():
+		hud.detail.text = "P%d closed • %s" % [id, rail.incidents.closed_reason(id)]
+	elif not t.can_route() or t.green:
 		hud.detail.text = "Route locked after signal clearance"
 	elif t.required == 0 and t.kind != "goods" and t.length_m > int(rail.tracks[id].length_m):
 		hud.detail.text = "PF %d (%dm) too short for %s (%dm)" % [id, rail.tracks[id].length_m, t.id, t.length_m]
@@ -488,17 +490,8 @@ func _format_timer(t: TrainController) -> String:
 
 # Derive the lesson from live dispatch state so changing platforms, using
 # another panel or loading a save never leaves a stale instruction behind.
-func _guide_active(t: TrainController) -> bool:
-	if rail.game.training or rail.game.cycle.day != 1 or not rail.game.settings.dispatch_guide or t.scored:
-		return false
-	if t.id in ["L101", "EX12"]:
-		return true
-	if t.required == 0:
-		return false
-	for result in rail.results:
-		if result.get("through", false):
-			return false
-	return true
+func _guide_active(_t: TrainController) -> bool:
+	return false
 
 func _guide_step(t: TrainController, lane: int) -> void:
 	var next_button: Button
@@ -506,7 +499,9 @@ func _guide_step(t: TrainController, lane: int) -> void:
 	var pf := "P%d" % t.platform
 	if t.platform == 0 and lane > 0:
 		next_button = platform_buttons[lane]
-		if t.auto_pass():
+		if rail.planner.mode == "ASSISTED":
+			instruction = "Choose a platform • Signals clear automatically when safe"
+		elif t.auto_pass() and rail.planner.mode != "MANUAL":
 			instruction = "Non-stop • Tap any available platform to send through"
 		elif t.required:
 			instruction = "1/3   Non-stop • Tap P%d or another free line" % lane
@@ -565,7 +560,7 @@ func refresh() -> void:
 	cycle_button.disabled = sorted.size() < 2
 	track_board.update_route(current, rail.game.station.code)
 
-	train_number.text = "#%d %s" % [current.priority, current.id] if current else "—"
+	train_number.text = "#%d %s" % [current.priority, current.service_no()] if current else "—"
 	title.text = "LINE CLEAR"
 	route.text = "STAND BY"
 	timing.text = ""
@@ -680,8 +675,14 @@ func refresh() -> void:
 		elif not is_avail:
 			paint = muted
 
+		var closure := rail.incidents.closed_reason(id)
+		if not closure.is_empty():
+			label_text = "P%d CLOSED" % id
+			paint = danger_style
 		b.text = label_text
-		b.disabled = false
+		b.disabled = not closure.is_empty()
+		b.add_theme_stylebox_override("disabled", danger_style)
+		b.add_theme_color_override("font_disabled_color", TSWTheme.RED)
 		b.add_theme_stylebox_override("normal", paint)
 		b.add_theme_stylebox_override("hover", paint)
 		b.add_theme_color_override("font_color", font_col if (train or is_avail or current == null) else TSWTheme.TEXT_DIM)
@@ -691,7 +692,7 @@ func refresh() -> void:
 			tip += "\nOccupied: %s → %s (%s)" % [train.id, train.destination, TrainController.NAMES[train.state]]
 		if not reserved.is_empty():
 			tip += "\nReserved for %s in %ds" % [String(reserved.get("id", "")), ceili(float(reserved.get("eta", 0.0)))]
-		b.tooltip_text = tip
+		b.tooltip_text = tip if closure.is_empty() else closure
 
 	if guiding:
 		_guide_step(current, best_lane)
@@ -720,6 +721,20 @@ func refresh() -> void:
 		elif current.platform:
 			var blocker := current.crossing_train if current.crossing_train != "" else current.exit_blocker
 			status.text = "P%d • Auto pass after %s clears" % [current.platform, blocker]
+	if current and rail.incidents.service == current.id:
+		status.text = "Medical stop • Assign a platform and clear Entry" if current.state == S.OUTER else "Exit held • " + rail.incidents.summary()
+		status.add_theme_color_override("font_color", TSWTheme.AMBER)
+	elif current and current.arrival_variance > 0 and current.state == S.OUTER and not current.platform:
+		status.text = "%s • Arrived %ds late • %s" % [current.inbound_label(true), current.arrival_variance, "Prioritize" if current.priority == 1 else "Choose platform"]
+	if current:
+		if current.held_outside:
+			status.text = "Freight held outside • Release in Interlocking"
+		elif rail.planner.waits.has(current.id):
+			status.text = "Waiting for %s • Release in Timetable" % rail.planner.waits[current.id].id
+		elif rail.planner.plans.has(current.id):
+			status.text = "Waiting for P%d • Change platform or drop plan in Timetable" % rail.planner.target(current.id)
+		elif rail.planner.assisted.has(current.id) and current.state == S.OUTER and current.crossing_train == "" and current.exit_blocker == "":
+			status.text = "Assisted • P%d • Automatic signals" % current.platform
 	_displayed_trains = sorted
 	_ensure_row_pool(sorted.size())
 	empty_queue_label.visible = sorted.is_empty()
@@ -760,14 +775,16 @@ func refresh() -> void:
 		var state_str: String = "READY" if ready else ("LATE" if delayed else ("HELD" if t.state == S.HELD else String(TrainController.NAMES[t.state]).to_upper()))
 		if t.auto_pass() and t.state == S.OUTER:
 			state_str = "WAIT" if t.platform else "NON-STOP"
-		if t.held_for_pass:
+		if t.held_for_pass or t.held_outside:
 			state_str = "HOLD"
+		if rail.incidents.service == t.id:
+			state_str = "MEDICAL" if rail.incidents.kind == "medical" else "RESCUE"
 		var prefix := "! " if (conflict or delayed) else ("✓ " if ready else "")
-		sel.text = "%s#%d %s  %s • %s • %s" % [prefix, t.priority, t.id, berth_str, state_str, _format_timer(t)]
+		sel.text = "%s#%d %s  %s • %s • %s" % [prefix, t.priority, t.service_no(), berth_str, state_str, _format_timer(t)]
 		var text_col: Color = TSWTheme.PRIORITY[t.priority]
 		sel.add_theme_color_override("font_color", text_col)
 		sel.add_theme_color_override("font_hover_color", text_col)
-		sel.tooltip_text = "%s (%s, %dm) → %s" % [t.id, t.spec.name, t.length_m, t.destination]
+		sel.tooltip_text = "%s (%dm) → %s" % [t.spec.name, t.length_m, t.destination]
 
 		if t.can_clear_entry() or t.can_clear_exit():
 			act.show()
@@ -844,5 +861,6 @@ func refresh() -> void:
 	else:
 		var nxt: Dictionary = next_list[0]
 		var req_tag := " • NON-STOP" if int(nxt.required) > 0 and nxt.kind != "goods" else ""
-		upcoming_hint.text = "NEXT #%d %s %ds%s" % [nxt.priority, String(nxt.id), ceili(float(nxt.eta)), req_tag]
+		var nxt_no := String(nxt.get("name", nxt.id)).get_slice(" ", 0)
+		upcoming_hint.text = "NEXT #%d %s %ds%s" % [nxt.priority, nxt_no, ceili(float(nxt.eta)), req_tag]
 		upcoming_hint.add_theme_color_override("font_color", TSWTheme.PRIORITY[int(nxt.priority)])

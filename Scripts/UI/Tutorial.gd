@@ -121,6 +121,16 @@ func _process(delta: float) -> void:
 		if console_panel.scroll.is_ancestor_of(target):
 			console_panel.scroll.ensure_control_visible(target)
 		cutout = target.get_global_rect().grow(4).intersection(Rect2(Vector2.ZERO, size))
+	if console_panel.tutorial_space.is_visible_in_tree():
+		# Preserve the dock width across steps to avoid a frame of over-wrapped text.
+		var dock: Rect2 = console_panel.tutorial_space.get_global_rect()
+		card.visible = dock.has_area()
+		if card.visible:
+			card.size = Vector2(dock.size.x, card.get_combined_minimum_size().y)
+			card.position = (dock.get_center() - card.size * 0.5).round()
+		queue_redraw()
+		return
+	card.show()
 	var width := minf(370.0, bounds.size.x * 0.46)
 	if observing and console_panel.visible:
 		width = minf(800.0, bounds.size.x)
@@ -145,6 +155,8 @@ func _process(delta: float) -> void:
 
 func _draw() -> void:
 	var shade := Color(0.01, 0.035, 0.065, 0.67 if not observing else 0.12)
+	if console_panel and console_panel.tutorial_space.is_visible_in_tree():
+		shade.a = 0.0 if observing else 0.18
 	if not cutout.has_area():
 		draw_rect(Rect2(Vector2.ZERO, size), shade)
 		return
@@ -167,7 +179,6 @@ func _show_step(control: Control, topic: String, message: String, action: String
 	_load_voice(topic, message)
 	next.visible = action == "READ"
 	next.text = "CONTINUE"
-	card.reset_size()
 
 func _read(control: Control, topic: String, message: String, button_text := "CONTINUE") -> void:
 	_show_step(control, topic, message, "READ")

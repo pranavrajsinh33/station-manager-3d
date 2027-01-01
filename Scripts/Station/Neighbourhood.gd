@@ -58,8 +58,8 @@ func populate(station) -> void:
 			if abs(z)>10:
 				# Move trees across the road at the hall without changing the city seed.
 				var near_hall: bool = site.location.code=="ADI" and side==-1 and z+5>=33 and z+5<=67
-				_tree(side*36.0 if near_hall else side*19.8,z+5)
-			_tree(side*35,z-2)
+				_tree(side*34.5 if near_hall else side*19.8,z+5)
+			_tree(side*34.5 if side == -1 and z >= 48 and z <= 112 else side*35,z-2)
 		if side == -1 and style in ["river","coast","garden","hills"]:
 			_landscape(style)
 			continue
@@ -76,9 +76,18 @@ func populate(station) -> void:
 			if side == -1:
 				continue
 			var h := rng.randf_range(19,58)
-			part("paving",side*72,h/2,z,23,h,21)
+			var facade: String = ["cream","paving","brick","mint"][posmod(z/24,4)]
+			part(facade,side*72,h/2,z,23,h,21)
+			part("slab",side*72,h,z,23.6,0.42,21.6)
+			part("frame",side*71,h+1.34,z+4,5,2.68,4)
 			for level in range(4,int(h),4):
-				part("frame",side*60.4,level,z,0.3,1.5,19)
+				part("frame",side*60.4,level,z,0.3,1.8,19)
+				part("slab",side*60.06,level-1.07,z,1.1,0.22,20)
+				for k in 5:
+					if posmod(level/4+k*7+z,9)<2:
+						part("lit",side*60.19,level,z-7.6+3.8*k,0.15,1.67,3.2)
+			for j in 6:
+				part("cream",side*60.0,h/2,z-9.5+3.8*j,0.43,h,0.41)
 		for j in 3:
 			var z := (j-1)*5
 			part("cream",side*17,1.54,z,3.5,3.1,4.8)
@@ -94,6 +103,8 @@ func populate(station) -> void:
 			for dz in [-2.57,2.57]:
 				part("rubber",side*12.9,2.28,z+dz,0.11,2,0.11)
 			signboard(site.location.name.to_upper(),side*12.79,3.05,z,-side,0.009)
+	if site.location.code == "ADI":
+		preload("res://Scripts/Station/StreetMarket.gd").new().build(site)
 	site.add_child(site.traffic)
 	if style in ["clock","arches","fort","palace"]:
 		shift = -RailLayout.EDGE
@@ -155,6 +166,15 @@ func _block(side: int,z: float) -> void:
 			part(finish,side*35.6,y+0.49,z,0.14,0.85,7)
 			part("steel",side*35.6,y+1.1,z,0.07,0.07,7)
 			part("slab",side*36.7,y+0.82,z+5,0.58,0.67,1.04)
+			for grille in 3:
+				part("frame",side*36.39,y+0.63+0.17*grille,z+5,0.05,0.07,0.89)
+		else:
+			var trim: String = ["awning","taxi","ochre"][posmod(int(z/15),3)]
+			for stripe in 16:
+				part(trim if stripe%2 else "cream",side*36.2,2.65,z-5.625+stripe*0.75,1.56,0.10,0.75,side*0.22)
+			part("wood",side*36.75,1.15,z,0.55,2.3,2.8)
+			part("lit",side*36.44,2.12,z,0.08,0.23,2.44)
+			part("steel",side*36.43,1.05,z,0.08,2.02,0.05)
 
 func _branch(a: Vector3,b: Vector3,width: float) -> void:
 	var axis := b-a

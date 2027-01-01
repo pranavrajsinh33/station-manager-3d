@@ -22,6 +22,8 @@ var tracks := {}
 var signals := {}
 var world: Node3D
 var game
+var planner := preload("res://Scripts/Trains/DispatchPlanner.gd").new()
+var incidents := preload("res://Scripts/GameplayLoops/RailIncidents.gd").new()
 var elapsed := 0.0
 var cursor := 0
 var total := 0
@@ -45,6 +47,7 @@ var conflict_count := 0
 var max_concurrent_seen := 0
 var uid_counter := 0
 var _delay_cue_cooldown := 0.0
+var _safety_pa_timer := 95.0
 var _express_cue_cooldown := 0.0
 
 func configure(manager, scene: Node3D) -> void:
@@ -124,6 +127,33 @@ func _wave_for_time(seconds: float) -> String:
 			wave = DayCycleManager.PERIODS[start]
 	return wave
 
+func _arrival_variance(kind: String, serial: int) -> float:
+	var variation := 0.0
+	if serial >= 4:
+		var roll := randf()
+		if kind == "rajdhani" and (serial == 7 or roll < 0.55):
+			variation = float(randi_range(10, 17))
+		elif roll < 0.22:
+			variation = float(randi_range(5, 13))
+		elif roll < 0.34:
+			variation = -float(randi_range(3, 7))
+	return variation
+
+func restore_forecasts() -> void:
+	# Add forecasts to pre-incident saves once. Leave the next two calls
+	# untouched so a player returning from a save can keep their route plan.
+	for i in data.schedule.size():
+		var record: Array = data.schedule[i]
+		if record.size() != 6:
+			continue
+		var planned := float(record[0])
+		var offset := 0.0
+		if i >= 2:
+			offset = _arrival_variance(String(record[2]), schedule_serial - data.schedule.size() + i)
+			offset = maxf(offset, float(data.schedule[i-1][0]) + 16.0 - planned)
+		record[0] = planned + offset
+		record.append(offset)
+
 # Only the next few calls are retained. There is no midnight reset or
 # unbounded event list. A pair of same-direction calls creates passing slots.
 func fill_schedule() -> void:
@@ -132,6 +162,7 @@ func fill_schedule() -> void:
 	while data.schedule.size()-cursor < LOOKAHEAD:
 		var slot := schedule_serial%8
 		var at := elapsed
+		var previous_at := elapsed - 16.0
 		if not data.schedule.is_empty():
 			var previous: Array = data.schedule.back()
 			var wave := _wave_for_time(float(previous[0]))
@@ -140,14 +171,20 @@ func fill_schedule() -> void:
 				gap = 48.0
 			if slot in [1,5]:
 				gap = 21.0
-			at = float(previous[0])+gap
+			previous_at = float(previous[0])
+			# Recover the planned time rather than passing every upstream
+			# delay on to the next service. Keep 16 seconds of separation.
+			var offset := float(previous[6]) if previous.size() > 6 else 0.0
+			at = previous_at - offset + gap
 		var pattern: Array = profile[_wave_for_time(at)]
 		var record: Array = catalogue[pattern[slot]].duplicate()
-		record[0] = at
+		var variation := _arrival_variance(String(record[2]), schedule_serial)
+		record[0] = maxf(previous_at + 16.0, at + variation)
 		if schedule_serial>=8:
 			record[1] = String(record[1]).left(2)+str(schedule_serial+100)
 		var direction := 1 if slot in [0,1,3,6] else -1
 		record.append(direction)
+		record.append(float(record[0]) - at)
 		data.schedule.append(record)
 		schedule_serial += 1
 
@@ -164,30 +201,35 @@ func get_train(train_id: String) -> TrainController:
 	return null
 
 func available(t: TrainController, id: int) -> bool:
-	if not tracks.has(id):
+	if not tracks.has(id) or not incidents.closed_reason(id).is_empty():
 		return false
-	if not t or occupant(id):
+	if not t or t.held_outside or occupant(id):
 		return false
 	if not t.can_route() or t.green:
 		return false
-	var route_type := "local" if t.kind in ["memu_annd", "memu_vg", "memu_gnc", "memu_cross"] else ("express" if t.kind in ["charter", "sleeper", "rajdhani", "shatabdi", "gatimaan", "superfast", "duronto", "intercity"] else t.kind)
-	if route_type not in tracks[id].accepts:
-		return false
-	# Freight/through trains don't stop at the platform edge, so they can use any compatible line.
-	if t.required != 0 or (t.kind == "goods" and not t.loop_stop):
-		return true
-	return t.length_m <= tracks[id].length_m
+	return fits(t.kind, t.length_m, t.required != 0 or (t.kind == "goods" and not t.loop_stop), id)
+
+func fits(kind: String, length_m: int, through: bool, lane: int) -> bool:
+	return tracks.has(lane) and _contract_kind(kind) in tracks[lane].accepts and (through or length_m <= tracks[lane].length_m)
+
+func preview(t: TrainController, platform: int) -> String:
+	var blocker := lock_owner(t,false,t.approach_lane,platform)
+	if blocker != "":
+		return "In • " + blocker
+	var line := platform if platform % 2 else platform - 1
+	blocker = lock_owner(t,true,line,platform)
+	return "Out • " + blocker if blocker != "" else ""
 
 func reserved_for(lane: int, horizon := 20.0) -> Dictionary:
 	for t in active:
-		if not t.scored and not t.platform and t.required == lane:
+		if not t.scored and not t.platform and planner.target(t.id,t.required) == lane:
 			return {"id": t.id, "kind": t.kind, "name": String(t.spec.name), "eta": 0.0, "active": true, "priority": t.priority}
 	for i in range(cursor, data.schedule.size()):
 		var row: Array = data.schedule[i]
 		var eta := float(row[0]) - elapsed
 		if eta > horizon:
 			break
-		if int(row[4]) == lane:
+		if planner.target(String(row[1]),int(row[4])) == lane:
 			var kind := String(row[2])
 			var info: Dictionary = data.fleet.get(kind, {})
 			return {"id": String(row[1]), "kind": kind, "name": String(info.get("name", kind)), "eta": maxf(0.0, eta), "active": false, "priority": TrainController.priority_for(kind)}
@@ -252,7 +294,7 @@ func quick_route(t: TrainController) -> int:
 	return lane
 
 func has_conflict(t: TrainController) -> bool:
-	if not t or t.scored:
+	if not t or t.scored or t.held_outside:
 		return false
 	if t.approach_lane == 0:
 		return true
@@ -359,6 +401,7 @@ func get_upcoming(limit := 6) -> Array[Dictionary]:
 			"destination": String(record[3]),
 			"length_m": int(info.get("pitch", 20)) * int(info.get("cars", 4)),
 			"eta": maxf(0.0, float(record[0]) - elapsed),
+			"variance": int(record[6]) if record.size() > 6 else 0,
 			"clock": DayCycleManager.time_at(float(record[0])),
 			"day": 1+floori(minute_at/1440.0),
 			"direction": int(record[5]),
@@ -391,10 +434,13 @@ func assign(t: TrainController, id: int, manual_signals := false) -> void:
 		return
 	if t.platform!=0 and t.platform!=id:
 		game.audio.cue("change")
-	t.manual_signals = manual_signals and t.required != 0 and t.kind != "goods"
-	t.reserve(id)
+		if not game.training:
+			game.audio.announce_platform_change(id, t.kind, t.id)
+	planner.reserve(t,id,"CLASSIC" if game.training else planner.mode,manual_signals)
 	var instruction := "Clear exit first" if t.required else "Clear entry when ready"
-	if t.auto_pass():
+	if planner.assisted.has(t.id):
+		instruction = "Assisted • automatic signals"
+	elif t.auto_pass():
 		instruction = "Non-stop • automatic signals"
 	notice.emit("%s • %s reserved • %s" % [t.id,t.inbound_label(),instruction])
 	_refresh()
@@ -418,6 +464,8 @@ func _horn_key(t: TrainController) -> String:
 func reset_exit(t: TrainController) -> void:
 	if t not in active or not t.can_reset_exit() or occupant(t.platform) != t:
 		return
+	planner.assisted.erase(t.id)
+	t.manual_signals = true
 	t.green = false
 	if t.state == S.PA:
 		t.state = S.READY
@@ -428,7 +476,7 @@ func reset_exit(t: TrainController) -> void:
 	notice.emit("%s • P%d exit red" % [t.id, t.platform])
 	_refresh()
 
-func set_signal(t: TrainController, outbound: bool) -> void:
+func set_signal(t: TrainController, outbound: bool, refresh_panel := true) -> void:
 	if not t or t not in active or not t.platform or occupant(t.platform)!=t:
 		return
 	var before := t.state
@@ -449,14 +497,15 @@ func set_signal(t: TrainController, outbound: bool) -> void:
 		_admit(t)
 	if before!=t.state:
 		train_state_changed.emit(t,before,t.state)
-	_refresh()
+	if refresh_panel:
+		_refresh()
 
 func _admit(t: TrainController) -> void:
 	t.signal_entry()
 	game.audio.train_sound(t)
-	game.audio.cue(_horn_key(t), Vector3(t.model.position.x, 3, -45*t.direction))
+	game.audio.cue(_horn_key(t),t.model.cab_position())
 	if not game.training:
-		game.audio.announce_arrival(t.kind, t.platform, t.required != 0)
+		game.audio.announce_arrival(t.kind, t.platform, t.required != 0, t.id)
 	notice.emit("%s • %s • Entry green" % [t.id,t.inbound_label()])
 
 func step(dt: float) -> void:
@@ -464,6 +513,11 @@ func step(dt: float) -> void:
 	elapsed += dt
 	_delay_cue_cooldown = maxf(0.0, _delay_cue_cooldown - dt)
 	_express_cue_cooldown = maxf(0.0, _express_cue_cooldown - dt)
+	if not game.training and not active.is_empty():
+		_safety_pa_timer -= dt
+		if _safety_pa_timer <= 0.0:
+			_safety_pa_timer = 110.0
+			game.audio.announce_safety()
 	# Stop admitting new trains when backed up. Move the future time slots
 	# together on recovery so a pause in capacity never causes a spawn burst.
 	var fleet_dict: Dictionary = data.fleet
@@ -475,7 +529,9 @@ func step(dt: float) -> void:
 				data.schedule[index][0] = float(data.schedule[index][0])+slip
 		var row: Array = data.schedule[cursor]
 		uid_counter += 1
-		var incoming := TrainController.new(row, fleet_dict, uid_counter, 0.0, _wave_for_time(float(row[0])))
+		var incoming := TrainController.new(row, fleet_dict, uid_counter, 0.0, _wave_for_time(float(row[0])),game.training)
+		if not game.training and game.progression.active == "festival":
+			incoming.add_festival_crowd()
 		active.append(incoming)
 		stage_arrivals()
 		if incoming.priority <= 3 and _express_cue_cooldown <= 0.0:
@@ -489,36 +545,64 @@ func step(dt: float) -> void:
 		dirty = true
 		train_arrived.emit(incoming)
 		notice.emit("%s • %s • %s to %s" % [incoming.id,incoming.inbound_label(),incoming.direction_label(),incoming.destination])
+		if incoming.arrival_variance != 0:
+			notice.emit("%s • %ds %s at outer" % [incoming.id, absi(incoming.arrival_variance), "late" if incoming.arrival_variance > 0 else "early"])
 		if incoming.priority < 6:
 			for slower in active:
 				if slower!=incoming and slower.direction==incoming.direction and slower.priority > incoming.priority and not slower.scored:
 					notice.emit("%s following %s • Hold on a separate platform to allow a pass" % [incoming.id,slower.id])
 					break
 
+		if incoming.kind == "rajdhani" and incoming.arrival_variance > 0:
+			notice.emit("%s • Late Rajdhani • Depart with 6s left for Rs 150 recovery bonus" % incoming.id)
+
+	if not game.training and incidents.advance(self, dt):
+		dirty = true
 	for i in range(active.size() - 1, -1, -1):
 		var t := active[i]
 		var before := t.state
+		if not game.training:
+			if t.state in [S.APPROACH, S.DEPART, S.THROUGH]:
+				t.motion_rate = move_toward(t.motion_rate, 0.75 if incidents.kind == "rain" else 1.0, dt * 0.08)
+			else:
+				t.motion_rate = 1.0
+		var previous_timer := t.timer
 		t.step(dt)
+		if t.state == S.APPROACH and t.model:
+			var brake_cue := t.approach_seconds()-minf(4.0,t.braking_time*0.3)
+			if previous_timer < brake_cue and t.timer >= brake_cue:
+				game.audio.cue("brake",t.model.position+Vector3.UP)
 		if before != t.state and t.model:
 			if t.state == S.UNLOAD:
+				game.audio.cancel_train_pa(t.id, ["arrival", "change"])
 				var rolling_node = game.audio.rolling.get(t.id)
 				if is_instance_valid(rolling_node):
 					rolling_node.stop()
-				game.audio.cue("brake", t.model.position + Vector3.UP * 2)
 			elif t.state == S.DEPART:
+				game.audio.cancel_train_pa(t.id, ["arrival", "change", "departure", "delay"])
 				game.audio.train_sound(t)
 				game.audio.cue("door", t.model.position + Vector3.UP * 2)
-				game.audio.cue(_horn_key(t), t.model.position + Vector3.UP * 3)
+				game.audio.cue(_horn_key(t),t.model.cab_position())
 		if before != t.state:
 			dirty = true
 			if t.state == S.READY:
-				notice.emit("%s • P%d • %s" % [t.id,t.platform,"Held for pass" if t.held_for_pass else "Ready for Exit"])
+				var reason := lock_owner(t, true, t.exit_lane)
+				var departure_note := "Held for pass" if t.held_for_pass else "Ready for Exit"
+				if planner.waits.has(t.id):
+					departure_note = "Waiting for " + String(planner.waits[t.id].id)
+				if not reason.is_empty():
+					departure_note = "Exit held • " + reason
+				if not game.training and not t.required and not t.loop_stop:
+					game.audio.announce_departure(t.platform, t.kind, t.id)
+				notice.emit("%s • P%d • %s" % [t.id,t.platform,departure_note])
 			train_state_changed.emit(t, before, t.state)
 		if t.state in [S.DEPART,S.THROUGH] and not t.pass_recorded and t.travel_z(t.timer)>=t.length_m*0.5:
 			t.pass_recorded = true
 			for waiting in active:
 				if waiting.direction==t.direction and waiting.uid<t.uid and waiting.platform!=t.platform and waiting.state in [S.UNLOAD,S.BOARD,S.READY]:
 					overtakes += 1
+					if not game.training:
+						game.progression.award(self,5)
 					var pass_bonus := roundi(120.0 * priority_weight(t.priority))
 					if not game.training and game.economy != null:
 						game.economy.post(&"bonus", pass_bonus)
@@ -533,13 +617,19 @@ func step(dt: float) -> void:
 			elif t.age > t.due and t.delay_ticks==0:
 				t.delay_ticks = 1
 				game.audio.cue("delay")
+				if not game.training:
+					game.audio.announce_delay(t.kind, t.id)
 				notice.emit("%s delayed • waiting for clearance" % t.id)
 		if t.state == S.CLEAR:
+			game.audio.cancel_train_pa(t.id)
+			planner.forget(t.id)
 			train_cleared.emit(t.id)
 			t.release()
 			active.remove_at(i)
 			dirty = true
 
+	if not game.training:
+		game.progression.advance(self)
 	delayed_count = 0
 	outer_backlog = 0
 	conflict_count = 0
@@ -554,15 +644,19 @@ func step(dt: float) -> void:
 	if game.rating != null and (dirty or previous != floori(elapsed * 4)):
 		game.rating.update_metric("queue", clampf(100.0 - outer_backlog * 12.0 - delayed_count * 8.0, 0.0, 100.0))
 	if dirty or previous != floori(elapsed * 4) or dt == 0:
-		_refresh()
+		_refresh(dt > 0 and not game.training)
 
 # Each throat is protected independently. A moving service owns the
 # intervening switches until its last vehicle clears. Through trains reserve
 # both ends together when Exit is armed, before the entry lamp can clear.
-func lock_owner(train: TrainController, outbound: bool, lane: int) -> String:
+func lock_owner(train: TrainController, outbound: bool, lane: int, candidate := 0) -> String:
+	var obstruction := incidents.blocker(train, outbound, lane)
+	if not obstruction.is_empty():
+		return obstruction
 	var end_sign := -train.direction if outbound else train.direction
-	var low := mini(lane,train.platform)
-	var high := maxi(lane,train.platform)
+	var platform := candidate if candidate else train.platform
+	var low := mini(lane,platform)
+	var high := maxi(lane,platform)
 	for other in active:
 		if other==train or other.platform==0:
 			continue
@@ -583,6 +677,7 @@ func cancel_route(t: TrainController) -> void:
 	if t not in active or t.state!=S.OUTER or not t.platform or t.entry_green:
 		return
 	t.green = false
+	planner.forget(t.id)
 	t.manual_signals = false
 	t.platform = 0
 	t.exit_lane = 0
@@ -591,7 +686,7 @@ func cancel_route(t: TrainController) -> void:
 	if t.loop_stop:
 		t.required = t.loop_preference
 		t.loop_stop = false
-		t.due -= 32.0
+		t.due -= 32.0 + t.approach_seconds() - TrainController.APPROACH_SECONDS
 	t.prepare_path()
 	notice.emit("%s • Route released, train remains on red" % t.id)
 	_refresh()
@@ -602,6 +697,34 @@ func set_outbound(t: TrainController, lane: int) -> void:
 	t.exit_lane = lane
 	t.model.exit_path = RailLayout.crossover(RailLayout.rail(lane),RailLayout.rail(t.platform))
 	notice.emit("%s • P%d → %s • %s" % [t.id,t.platform,TrainController.exit_label(lane),t.direction_label()])
+	_refresh()
+
+func hold_outside(t: TrainController) -> void:
+	if t not in active or t.kind != "goods" or t.state != S.OUTER or t.platform or t.green:
+		return
+	t.held_outside = not t.held_outside
+	notice.emit(t.id + (" • Held at outer" if t.held_outside else " • Available for routing"))
+	_refresh()
+
+func can_turn_back(t: TrainController) -> bool:
+	return t in active and t.state == S.READY and not t.green and not t.turned_back and not t.held_for_pass and not t.blocked and incidents.service != t.id and t.spec.model == "memu"
+
+func turn_back(t: TrainController) -> void:
+	if not can_turn_back(t):
+		return
+	# Only symmetric, double-ended MEMUs can change cabs at the berth.
+	planner.assisted.erase(t.id)
+	t.turned_back = true
+	t.direction *= -1
+	t.destination = "North return" if t.direction == -1 else "South return"
+	t.model.direction = t.direction
+	t.model.set_meta("direction",t.direction)
+	t.model.set_destination(t.id,t.destination)
+	t.model.ride(null,RailLayout.rail(t.platform),0.0)
+	for door in t.model.doors:
+		door.set_meta("berth_z",door.get_parent().position.z+t.direction*door.position.z)
+	t.model.open_doors(t.platform,1.0)
+	notice.emit("%s • Reversed • Check %s exit" % [t.id,t.direction_label()])
 	_refresh()
 
 func can_hold(t: TrainController) -> bool:
@@ -619,30 +742,45 @@ func toggle_hold(t: TrainController) -> void:
 		t.loop_stop = true
 		t.loop_preference = t.required
 		t.required = 0
-		t.due += 32.0
+		t.due += 32.0 + t.approach_seconds() - TrainController.APPROACH_SECONDS
+	planner.waits.erase(t.id)
 	t.held_for_pass = not t.held_for_pass
-	notice.emit("%s • %s" % [t.id,"Hold for passing traffic" if t.held_for_pass else "Released • Exit still needs clearance"])
+	notice.emit("%s • %s" % [t.id,"Hold for passing traffic" if t.held_for_pass else ("Released • Assisted" if planner.assisted.has(t.id) else "Released • Exit still needs clearance")])
 	_refresh()
 
-func _refresh() -> void:
+func _refresh(advance := false) -> void:
 	stage_arrivals()
-	# Grant both ends together. Recheck live locks for each request so two
-	# queued passes cannot claim overlapping points on the same tick.
+	if advance:
+		planner.update_waits(self)
+		planner.apply_orders(self)
+	# Re-read the live locks after every grant, including opposing moves.
 	var requests: Array[TrainController] = []
 	for t in active:
-		if t.auto_pass() and t.state == S.OUTER and t.platform and t.model and not t.held_for_pass:
+		if not t.platform or not t.model or t.state not in [S.OUTER,S.READY]:
+			continue
+		if planner.assisted.has(t.id):
+			if advance:
+				requests.append(t)
+		elif t.auto_pass() and t.state == S.OUTER:
 			requests.append(t)
 	requests.sort_custom(_priority_before)
 	for t in requests:
-		t.crossing_train = lock_owner(t, false, t.approach_lane)
-		t.exit_blocker = lock_owner(t, true, t.exit_lane)
-		if not t.crossing_train.is_empty() or not t.exit_blocker.is_empty():
+		t.exit_blocker = lock_owner(t,true,t.exit_lane)
+		if t.state == S.READY:
+			if t.can_dispatch():
+				set_signal(t,true,false)
 			continue
-		if t.can_clear_exit():
-			t.signal_exit()
+		t.crossing_train = lock_owner(t,false,t.approach_lane)
+		if t.crossing_train != "":
+			continue
+		if t.required:
+			if t.exit_blocker != "" or t.held_for_pass:
+				continue
+			if t.can_clear_exit():
+				t.signal_exit()
 		if t.can_clear_entry():
 			_admit(t)
-			train_state_changed.emit(t, S.OUTER, t.state)
+			train_state_changed.emit(t,S.OUTER,t.state)
 	# Update all manual reservations after automatic routes have locked.
 	for waiting in active:
 		waiting.crossing_train = ""
@@ -690,6 +828,7 @@ func _score(t: TrainController, served: bool) -> void:
 	var base_reward := int(t.spec.get("reward", 100))
 	var earned := 0
 	var streak_bonus := 0
+	var recovery := 0
 	var fine := 0
 	var retail := 0
 	if served and late==0:
@@ -697,10 +836,14 @@ func _score(t: TrainController, served: bool) -> void:
 		streak += 1
 		best_streak = maxi(best_streak, streak)
 		earned = roundi(base_reward * weight)
+		if t.kind == "rajdhani" and t.arrival_variance > 0 and t.time_remaining() >= 6.0:
+			recovery = 150
 		if streak >= 3:
 			streak_bonus = mini(250, (streak - 2) * 25)
 		if not game.training and game.economy != null:
 			game.economy.post(&"fares", earned)
+			if recovery > 0:
+				game.economy.post(&"bonus", recovery)
 			if streak_bonus > 0:
 				game.economy.post(&"bonus", streak_bonus)
 	else:
@@ -728,7 +871,7 @@ func _score(t: TrainController, served: bool) -> void:
 		"through":t.required>0, "served":served, "late":late,
 		"clock":game.cycle.clock_text(), "outcome":outcome,
 		"state":TrainController.NAMES[t.state], "priority":t.priority,
-		"reward":earned + streak_bonus + retail, "fine":fine
+		"arrival_variance":t.arrival_variance, "reward":earned + streak_bonus + recovery + retail, "fine":fine
 	})
 	if results.size()>80:
 		results.pop_front()
@@ -736,7 +879,11 @@ func _score(t: TrainController, served: bool) -> void:
 		notice.emit("%s • %s" % [t.id, outcome])
 	elif late == 0:
 		var extra := (" • Streak %d (+Rs %d)" % [streak, streak_bonus]) if streak_bonus > 0 else ""
+		if recovery > 0:
+			extra += " • Rajdhani recovery +Rs %d" % recovery
 		var shop_note := (" • Retail +Rs %d" % retail) if retail > 0 else ""
 		notice.emit("%s • #%d On time (+Rs %d)%s%s" % [t.id, t.priority, earned, extra, shop_note])
 	else:
 		notice.emit("%s • #%d %s (+Rs %d, -Rs %d fine)" % [t.id, t.priority, outcome, earned, fine])
+	if not game.training:
+		game.progression.record(self,t,late,served)

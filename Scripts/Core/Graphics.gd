@@ -57,7 +57,8 @@ func _process(delta: float) -> void:
 		frames = 0
 		elapsed = 0.0
 		return
-	if DisplayServer.get_name() != "headless" and DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_MINIMIZED:
+	# Avoid a synchronous window-property request every frame on X11.
+	if DisplayServer.get_name() not in ["headless", "X11", "x11"] and DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_MINIMIZED:
 		frames = 0
 		elapsed = 0.0
 		return

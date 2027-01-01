@@ -110,7 +110,8 @@ func sync(rail: TimetableManager) -> void:
 		var beacon: Label3D = _beacons[id]
 		var st: Dictionary = _beacon_states[id]
 
-		if occ == null and reserved.is_empty():
+		var closure := rail.incidents.closed_reason(id)
+		if occ == null and reserved.is_empty() and closure.is_empty():
 			strip.visible = false
 			beacon.visible = false
 			continue
@@ -127,6 +128,10 @@ func sync(rail: TimetableManager) -> void:
 			beacon.visible = true
 			beacon.text = "KEEP CLEAR • %s" % String(reserved.get("id", ""))
 			beacon.modulate = TSWTheme.AMBER
+			if not closure.is_empty():
+				st.color = TSWTheme.RED
+				beacon.text = "P%d CLOSED • %s" % [id, closure]
+				beacon.modulate = TSWTheme.RED
 			st.base_z = 0.0
 			st.base_y = 6.2
 			beacon.position = Vector3(RailLayout.rail(id), st.base_y, st.base_z)
@@ -140,7 +145,11 @@ func sync(rail: TimetableManager) -> void:
 		var alpha := 0.24
 		var speed := 2.4
 
-		if occ.held_for_pass and occ.state==S.READY:
+		if rail.incidents.service == occ.id:
+			color = TSWTheme.RED
+			show_beacon = true
+			label_text = "MEDICAL • " + occ.id if rail.incidents.kind == "medical" else "RESCUE • " + occ.id
+		elif occ.held_for_pass and occ.state==S.READY:
 			color = TSWTheme.AMBER
 			show_beacon = true
 			label_text = "HOLD • "+occ.id
